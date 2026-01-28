@@ -1,0 +1,102 @@
+"""Holdings API endpoints (Bigtable)."""
+
+from fastapi import APIRouter, status
+
+from api.database.bigtable import (
+    TABLE_HOLDINGS,
+    create_row_key,
+    decode_float,
+    parse_row_key,
+    prefix_scan,
+    read_row,
+    write_row,
+)
+from api.models.schemas import HoldingRead, HoldingUpdate, PortfolioRead
+
+router = APIRouter(prefix="/holdings", tags=["Holdings"])
+
+
+@router.get(
+    "/{acc_id}",
+    response_model=PortfolioRead,
+    summary="Get portfolio holdings",
+    description=(
+        "Retrieve all holdings for an account using a prefix scan. "
+        "Returns all stocks owned with quantities and cost basis."
+    ),
+)
+async def get_holdings(acc_id: str) -> PortfolioRead:
+    """Get all holdings for an account."""
+    # Create prefix for the account
+    prefix = f"{acc_id}#".encode("utf-8")
+
+    # Scan for all holdings with this account prefix
+    rows = prefix_scan(TABLE_HOLDINGS, prefix, limit=1000)
+
+    holdings = []
+    for row_key, data in rows:
+        key_parts = parse_row_key(row_key)
+
+        if len(key_parts) >= 2:
+            holding = HoldingRead(
+                ticker=key_parts[1],
+                quantity=decode_float(data.get("qty", b"\x00" * 8)),
+                cost_basis=decode_float(data.get("basis", b"\x00" * 8)),
+            )
+            holdings.append(holding)
+
+    return PortfolioRead(account_id=acc_id, holdings=holdings)
+
+
+@router.put(
+    "/{acc_id}",
+    response_model=HoldingRead,
+    status_code=status.HTTP_200_OK,
+    summary="Update holding",
+    description=(
+        "Update the quantity and cost basis for a specific holding. "
+        "Used by the trading engine after order execution."
+    ),
+)
+async def update_holding(acc_id: str, data: HoldingUpdate) -> HoldingRead:
+    """Update a holding for an account."""
+    # Create row key: ACC_ID#TICKER
+    row_key = create_row_key(acc_id, data.ticker)
+
+    # Write to Bigtable (upsert behavior)
+    write_row(
+        TABLE_HOLDINGS,
+        row_key,
+        {
+            "qty": data.quantity,
+            "basis": data.cost_basis,
+        },
+    )
+
+    return HoldingRead(
+        ticker=data.ticker,
+        quantity=data.quantity,
+        cost_basis=data.cost_basis,
+    )
+
+
+@router.get(
+    "/{acc_id}/{ticker}",
+    response_model=HoldingRead,
+    summary="Get specific holding",
+    description="Retrieve a specific holding by account and ticker.",
+)
+async def get_holding(acc_id: str, ticker: str) -> HoldingRead:
+    """Get a specific holding."""
+    row_key = create_row_key(acc_id, ticker)
+    data = read_row(TABLE_HOLDINGS, row_key)
+
+    if data is None:
+        # Return zero holding if not found
+        return HoldingRead(ticker=ticker, quantity=0.0, cost_basis=0.0)
+
+    return HoldingRead(
+        ticker=ticker,
+        quantity=decode_float(data.get("qty", b"\x00" * 8)),
+        cost_basis=decode_float(data.get("basis", b"\x00" * 8)),
+    )
