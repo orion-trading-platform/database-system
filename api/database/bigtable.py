@@ -153,9 +153,6 @@ def write_row(table_name: str, row_key: bytes, data: dict[str, Any]) -> None:
         table[row_key] = encoded_data
         return
 
-    # Production Bigtable
-    from google.cloud import bigtable
-
     table = get_table(table_name)
     row = table.direct_row(row_key)
 

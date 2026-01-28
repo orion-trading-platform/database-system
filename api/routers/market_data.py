@@ -5,7 +5,6 @@ import time
 from fastapi import APIRouter, Query, status
 
 from database.bigtable import (
-    COLUMN_FAMILY,
     TABLE_MARKET_DATA,
     create_row_key,
     decode_float,

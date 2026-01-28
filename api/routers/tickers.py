@@ -32,7 +32,7 @@ async def list_tickers(
 
     # Apply filters
     if active_only:
-        query = query.filter(Ticker.is_active == True)
+        query = query.filter(Ticker.is_active)
 
     if sector:
         query = query.filter(Ticker.sector == sector)
