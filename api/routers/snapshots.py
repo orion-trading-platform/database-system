@@ -1,6 +1,6 @@
 """Market Snapshots API endpoints."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
@@ -84,14 +84,14 @@ async def update_snapshot(
         # Update existing
         snapshot.price = data.price
         snapshot.daily_change_pct = data.daily_change_pct
-        snapshot.last_updated = datetime.utcnow()
+        snapshot.last_updated = datetime.now(UTC)
     else:
         # Create new
         snapshot = MarketSnapshot(
             ticker_symbol=data.ticker_symbol,
             price=data.price,
             daily_change_pct=data.daily_change_pct,
-            last_updated=datetime.utcnow(),
+            last_updated=datetime.now(UTC),
         )
         db.add(snapshot)
 

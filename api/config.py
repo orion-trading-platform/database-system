@@ -1,10 +1,16 @@
 """Configuration settings for the Trading Platform API."""
 
+from pydantic import ConfigDict
 from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
+
+    model_config = ConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+    )
 
     # Local Development Mode
     use_local_db: bool = True  # Set to False in production
@@ -23,10 +29,6 @@ class Settings(BaseSettings):
     api_title: str = "Trading Platform API"
     api_version: str = "0.1.0"
     debug: bool = False
-
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
 
 
 settings = Settings()
