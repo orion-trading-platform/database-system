@@ -6,10 +6,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 
-from api.config import settings
-from api.database import bigtable as bt
-from api.database import cloudsql as sql
-from api.routers import (
+from config import settings
+from database import bigtable as bt
+from database import cloudsql as sql
+from routers import (
     accounts,
     holdings,
     market_data,
@@ -25,7 +25,11 @@ from api.routers import (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler for startup and shutdown."""
-    # Startup
+    # Startup - initialize database tables in local mode
+    if settings.use_local_db:
+        sql.init_db()
+        print("Local SQLite database initialized")
+        print("In-memory Bigtable mock ready")
     yield
     # Shutdown - cleanup database connections
     sql.cleanup()

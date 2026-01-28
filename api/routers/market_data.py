@@ -4,7 +4,7 @@ import time
 
 from fastapi import APIRouter, Query, status
 
-from api.database.bigtable import (
+from database.bigtable import (
     COLUMN_FAMILY,
     TABLE_MARKET_DATA,
     create_row_key,
@@ -16,7 +16,7 @@ from api.database.bigtable import (
     reverse_timestamp,
     write_row,
 )
-from api.models.schemas import MarketHistoryRead, MarketTickCreate, MarketTickRead
+from models.schemas import MarketHistoryRead, MarketTickCreate, MarketTickRead
 
 router = APIRouter(prefix="/market-data", tags=["Market Data"])
 

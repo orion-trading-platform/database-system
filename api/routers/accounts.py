@@ -3,9 +3,9 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from api.database.cloudsql import get_db
-from api.models.schemas import BalanceRead, BalanceUpdate
-from api.models.sql_models import Account
+from database.cloudsql import get_db
+from models.schemas import BalanceRead, BalanceUpdate
+from models.sql_models import Account
 
 router = APIRouter(prefix="/accounts", tags=["Accounts"])
 

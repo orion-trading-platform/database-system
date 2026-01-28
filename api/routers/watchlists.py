@@ -3,9 +3,9 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from api.database.cloudsql import get_db
-from api.models.schemas import WatchlistAdd, WatchlistItem, WatchlistRead
-from api.models.sql_models import Ticker, User, Watchlist
+from database.cloudsql import get_db
+from models.schemas import WatchlistAdd, WatchlistItem, WatchlistRead
+from models.sql_models import Ticker, User, Watchlist
 
 router = APIRouter(prefix="/watchlists", tags=["Watchlists"])
 

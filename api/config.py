@@ -6,6 +6,9 @@ from pydantic_settings import BaseSettings
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
+    # Local Development Mode
+    use_local_db: bool = True  # Set to False in production
+
     # Cloud SQL Configuration
     cloudsql_instance_connection_name: str = ""
     cloudsql_database: str = "trading_platform"

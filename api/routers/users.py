@@ -5,9 +5,9 @@ import hashlib
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from api.database.cloudsql import get_db
-from api.models.schemas import UserCreate, UserRead
-from api.models.sql_models import User
+from database.cloudsql import get_db
+from models.schemas import UserCreate, UserRead
+from models.sql_models import User
 
 router = APIRouter(prefix="/users", tags=["Users"])
 

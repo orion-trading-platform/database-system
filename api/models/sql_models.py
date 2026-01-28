@@ -15,7 +15,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from api.database.cloudsql import Base
+from database.cloudsql import Base
 
 
 class User(Base):

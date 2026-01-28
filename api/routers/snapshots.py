@@ -5,13 +5,13 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from api.database.cloudsql import get_db
-from api.models.schemas import (
+from database.cloudsql import get_db
+from models.schemas import (
     MarketSnapshotList,
     MarketSnapshotRead,
     MarketSnapshotUpdate,
 )
-from api.models.sql_models import MarketSnapshot, Ticker
+from models.sql_models import MarketSnapshot, Ticker
 
 router = APIRouter(prefix="/snapshots", tags=["Market Snapshots"])
 

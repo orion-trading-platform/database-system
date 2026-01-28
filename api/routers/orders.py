@@ -4,7 +4,7 @@ import time
 
 from fastapi import APIRouter, Query, status
 
-from api.database.bigtable import (
+from database.bigtable import (
     TABLE_ORDERS,
     create_row_key,
     decode_float,
@@ -13,7 +13,7 @@ from api.database.bigtable import (
     prefix_scan,
     write_row,
 )
-from api.models.schemas import ActiveOrdersList, OrderCreate, OrderRead
+from models.schemas import ActiveOrdersList, OrderCreate, OrderRead
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
 

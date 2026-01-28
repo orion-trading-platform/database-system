@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, status
 
-from api.database.bigtable import (
+from database.bigtable import (
     TABLE_HOLDINGS,
     create_row_key,
     decode_float,
@@ -11,7 +11,7 @@ from api.database.bigtable import (
     read_row,
     write_row,
 )
-from api.models.schemas import HoldingRead, HoldingUpdate, PortfolioRead
+from models.schemas import HoldingRead, HoldingUpdate, PortfolioRead
 
 router = APIRouter(prefix="/holdings", tags=["Holdings"])
 

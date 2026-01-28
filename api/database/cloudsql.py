@@ -1,40 +1,52 @@
-"""Cloud SQL database connection using Google Cloud SQL Python Connector."""
+"""Cloud SQL database connection with local SQLite fallback."""
 
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
-from google.cloud.sql.connector import Connector
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker, declarative_base
 
-from api.config import settings
+from config import settings
 
 Base = declarative_base()
 
-# Global connector instance
-_connector: Connector | None = None
+# Global instances
 _engine: Any = None
 _SessionLocal: sessionmaker | None = None
 
 
-def get_connector() -> Connector:
-    """Get or create the Cloud SQL connector."""
-    global _connector
-    if _connector is None:
-        _connector = Connector()
-    return _connector
+def _create_local_engine():
+    """Create a local SQLite engine for development."""
+    return create_engine(
+        "sqlite:///./trading_platform.db",
+        connect_args={"check_same_thread": False},
+        echo=settings.debug,
+    )
 
 
-def get_connection():
-    """Create a database connection using the Cloud SQL connector."""
-    connector = get_connector()
-    return connector.connect(
-        settings.cloudsql_instance_connection_name,
-        "pg8000",
-        user=settings.cloudsql_user,
-        password=settings.cloudsql_password,
-        db=settings.cloudsql_database,
+def _create_cloudsql_engine():
+    """Create a Cloud SQL engine using the Python Connector."""
+    from google.cloud.sql.connector import Connector
+
+    connector = Connector()
+
+    def get_connection():
+        return connector.connect(
+            settings.cloudsql_instance_connection_name,
+            "pg8000",
+            user=settings.cloudsql_user,
+            password=settings.cloudsql_password,
+            db=settings.cloudsql_database,
+        )
+
+    return create_engine(
+        "postgresql+pg8000://",
+        creator=get_connection,
+        pool_size=5,
+        max_overflow=2,
+        pool_timeout=30,
+        pool_recycle=1800,
     )
 
 
@@ -42,14 +54,12 @@ def get_engine():
     """Get or create the SQLAlchemy engine."""
     global _engine
     if _engine is None:
-        _engine = create_engine(
-            "postgresql+pg8000://",
-            creator=get_connection,
-            pool_size=5,
-            max_overflow=2,
-            pool_timeout=30,
-            pool_recycle=1800,
-        )
+        if settings.use_local_db:
+            print("Using local SQLite database for development")
+            _engine = _create_local_engine()
+        else:
+            print("Connecting to Cloud SQL")
+            _engine = _create_cloudsql_engine()
     return _engine
 
 
@@ -96,7 +106,7 @@ def init_db():
 
 def cleanup():
     """Cleanup database connections."""
-    global _connector
-    if _connector is not None:
-        _connector.close()
-        _connector = None
+    global _engine
+    if _engine is not None:
+        _engine.dispose()
+        _engine = None

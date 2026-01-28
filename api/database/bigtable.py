@@ -1,17 +1,10 @@
-"""Bigtable database connection and utilities."""
+"""Bigtable database connection with in-memory fallback for local development."""
 
 import struct
 import time
 from typing import Any
 
-from google.cloud import bigtable
-from google.cloud.bigtable import row_filters
-
-from api.config import settings
-
-# Global client instance
-_client: bigtable.Client | None = None
-_instance: bigtable.Instance | None = None
+from config import settings
 
 # Table names
 TABLE_MARKET_DATA = "MarketData"
@@ -25,26 +18,49 @@ COLUMN_FAMILY = "cf_data"
 # Max timestamp for reverse timestamp calculation
 MAX_TIMESTAMP = 9223372036854775807
 
+# In-memory storage for local development
+_local_storage: dict[str, dict[bytes, dict[str, bytes]]] = {}
 
-def get_client() -> bigtable.Client:
+# Real Bigtable instances (only used in production)
+_client: Any = None
+_instance: Any = None
+
+
+def _is_local_mode() -> bool:
+    """Check if we're in local development mode."""
+    return settings.use_local_db
+
+
+def _get_local_table(table_name: str) -> dict[bytes, dict[str, bytes]]:
+    """Get or create a local in-memory table."""
+    if table_name not in _local_storage:
+        _local_storage[table_name] = {}
+    return _local_storage[table_name]
+
+
+def get_client():
     """Get or create the Bigtable client."""
     global _client
-    if _client is None:
+    if _client is None and not _is_local_mode():
+        from google.cloud import bigtable
+
         _client = bigtable.Client(project=settings.bigtable_project_id, admin=True)
     return _client
 
 
-def get_instance() -> bigtable.Instance:
+def get_instance():
     """Get or create the Bigtable instance."""
     global _instance
-    if _instance is None:
+    if _instance is None and not _is_local_mode():
         client = get_client()
         _instance = client.instance(settings.bigtable_instance_id)
     return _instance
 
 
-def get_table(table_name: str) -> bigtable.Table:
+def get_table(table_name: str):
     """Get a Bigtable table."""
+    if _is_local_mode():
+        return None  # Local mode uses dict storage
     instance = get_instance()
     return instance.table(table_name)
 
@@ -87,6 +103,8 @@ def encode_float(value: float) -> bytes:
 
 def decode_float(data: bytes) -> float:
     """Decode a float value from Bigtable storage."""
+    if len(data) < 8:
+        return 0.0
     return struct.unpack(">d", data)[0]
 
 
@@ -97,6 +115,8 @@ def encode_int(value: int) -> bytes:
 
 def decode_int(data: bytes) -> int:
     """Decode an integer value from Bigtable storage."""
+    if len(data) < 8:
+        return 0
     return struct.unpack(">q", data)[0]
 
 
@@ -112,13 +132,30 @@ def decode_string(data: bytes) -> str:
 
 def write_row(table_name: str, row_key: bytes, data: dict[str, Any]) -> None:
     """
-    Write a row to a Bigtable table.
+    Write a row to a Bigtable table (or local storage in dev mode).
 
     Args:
         table_name: Name of the table
         row_key: Row key as bytes
         data: Dictionary of column qualifier to value
     """
+    if _is_local_mode():
+        # Local in-memory storage
+        table = _get_local_table(table_name)
+        encoded_data = {}
+        for qualifier, value in data.items():
+            if isinstance(value, float):
+                encoded_data[qualifier] = encode_float(value)
+            elif isinstance(value, int):
+                encoded_data[qualifier] = encode_int(value)
+            else:
+                encoded_data[qualifier] = encode_string(str(value))
+        table[row_key] = encoded_data
+        return
+
+    # Production Bigtable
+    from google.cloud import bigtable
+
     table = get_table(table_name)
     row = table.direct_row(row_key)
 
@@ -137,11 +174,16 @@ def write_row(table_name: str, row_key: bytes, data: dict[str, Any]) -> None:
 
 def read_row(table_name: str, row_key: bytes) -> dict[str, bytes] | None:
     """
-    Read a single row from a Bigtable table.
+    Read a single row from a Bigtable table (or local storage in dev mode).
 
     Returns:
         Dictionary of column qualifier to raw bytes, or None if not found
     """
+    if _is_local_mode():
+        table = _get_local_table(table_name)
+        return table.get(row_key)
+
+    # Production Bigtable
     table = get_table(table_name)
     row = table.read_row(row_key)
 
@@ -152,7 +194,6 @@ def read_row(table_name: str, row_key: bytes) -> dict[str, bytes] | None:
     for cf, columns in row.cells.items():
         for col, cells in columns.items():
             if cells:
-                # Get the latest cell value
                 qualifier = col.decode("utf-8") if isinstance(col, bytes) else col
                 result[qualifier] = cells[0].value
 
@@ -170,6 +211,19 @@ def prefix_scan(
     Returns:
         List of (row_key, data) tuples
     """
+    if _is_local_mode():
+        table = _get_local_table(table_name)
+        results = []
+        for row_key, data in sorted(table.items()):
+            if row_key.startswith(prefix):
+                results.append((row_key, data))
+                if len(results) >= limit:
+                    break
+        return results
+
+    # Production Bigtable
+    from google.cloud.bigtable import row_filters
+
     table = get_table(table_name)
 
     # Create end key for prefix scan
@@ -179,7 +233,7 @@ def prefix_scan(
         start_key=prefix,
         end_key=end_key,
         limit=limit,
-        filter_=row_filters.CellsColumnLimitFilter(1),  # Only latest cell
+        filter_=row_filters.CellsColumnLimitFilter(1),
     )
 
     results = []
@@ -207,6 +261,19 @@ def range_scan(
     Returns:
         List of (row_key, data) tuples
     """
+    if _is_local_mode():
+        table = _get_local_table(table_name)
+        results = []
+        for row_key, data in sorted(table.items()):
+            if start_key <= row_key < end_key:
+                results.append((row_key, data))
+                if len(results) >= limit:
+                    break
+        return results
+
+    # Production Bigtable
+    from google.cloud.bigtable import row_filters
+
     table = get_table(table_name)
 
     rows = table.read_rows(
@@ -231,8 +298,9 @@ def range_scan(
 
 def cleanup():
     """Cleanup Bigtable connections."""
-    global _client, _instance
+    global _client, _instance, _local_storage
     if _client is not None:
         _client.close()
         _client = None
         _instance = None
+    _local_storage.clear()

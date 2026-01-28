@@ -4,7 +4,7 @@ import time
 
 from fastapi import APIRouter, Query, status
 
-from api.database.bigtable import (
+from database.bigtable import (
     TABLE_TRANSACTIONS,
     create_row_key,
     decode_float,
@@ -14,7 +14,7 @@ from api.database.bigtable import (
     reverse_timestamp,
     write_row,
 )
-from api.models.schemas import TransactionCreate, TransactionList, TransactionRead
+from models.schemas import TransactionCreate, TransactionList, TransactionRead
 
 router = APIRouter(prefix="/transactions", tags=["Transactions"])
 

@@ -3,9 +3,9 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
-from api.database.cloudsql import get_db
-from api.models.schemas import TickerList, TickerRead
-from api.models.sql_models import Ticker
+from database.cloudsql import get_db
+from models.schemas import TickerList, TickerRead
+from models.sql_models import Ticker
 
 router = APIRouter(prefix="/tickers", tags=["Tickers"])
 
