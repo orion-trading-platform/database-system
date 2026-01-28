@@ -12,8 +12,8 @@ TABLE_ORDERS = "Orders"
 TABLE_HOLDINGS = "Holdings"
 TABLE_TRANSACTIONS = "Transactions"
 
-# Column family
-COLUMN_FAMILY = "cf_data"
+# Column family (used internally for Bigtable writes)
+_COLUMN_FAMILY = "cf_data"
 
 # Max timestamp for reverse timestamp calculation
 MAX_TIMESTAMP = 9223372036854775807
@@ -164,7 +164,7 @@ def write_row(table_name: str, row_key: bytes, data: dict[str, Any]) -> None:
         else:
             cell_value = encode_string(str(value))
 
-        row.set_cell(COLUMN_FAMILY, qualifier.encode("utf-8"), cell_value)
+        row.set_cell(_COLUMN_FAMILY, qualifier.encode("utf-8"), cell_value)
 
     row.commit()
 
@@ -228,53 +228,6 @@ def prefix_scan(
 
     rows = table.read_rows(
         start_key=prefix,
-        end_key=end_key,
-        limit=limit,
-        filter_=row_filters.CellsColumnLimitFilter(1),
-    )
-
-    results = []
-    for row in rows:
-        data = {}
-        for cf, columns in row.cells.items():
-            for col, cells in columns.items():
-                if cells:
-                    qualifier = col.decode("utf-8") if isinstance(col, bytes) else col
-                    data[qualifier] = cells[0].value
-        results.append((row.row_key, data))
-
-    return results
-
-
-def range_scan(
-    table_name: str,
-    start_key: bytes,
-    end_key: bytes,
-    limit: int = 100,
-) -> list[tuple[bytes, dict[str, bytes]]]:
-    """
-    Scan rows within a key range.
-
-    Returns:
-        List of (row_key, data) tuples
-    """
-    if _is_local_mode():
-        table = _get_local_table(table_name)
-        results = []
-        for row_key, data in sorted(table.items()):
-            if start_key <= row_key < end_key:
-                results.append((row_key, data))
-                if len(results) >= limit:
-                    break
-        return results
-
-    # Production Bigtable
-    from google.cloud.bigtable import row_filters
-
-    table = get_table(table_name)
-
-    rows = table.read_rows(
-        start_key=start_key,
         end_key=end_key,
         limit=limit,
         filter_=row_filters.CellsColumnLimitFilter(1),
