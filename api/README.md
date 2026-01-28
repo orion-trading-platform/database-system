@@ -15,6 +15,9 @@ cd api
 # Install dependencies
 uv sync
 
+# Seed the database with test data
+uv run python seed.py
+
 # Start the server
 uv run uvicorn main:app --reload --port 8000
 ```
