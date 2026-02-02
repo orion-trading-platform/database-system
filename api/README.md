@@ -39,7 +39,7 @@ Open http://localhost:8000/docs for interactive API documentation.
 ```bash
 # Clone the repository
 git clone <repo-url>
-cd tcs/api
+cd 413-database-system/api
 
 # Install all dependencies (including dev)
 uv sync --all-extras
