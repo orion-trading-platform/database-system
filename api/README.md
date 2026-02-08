@@ -24,6 +24,18 @@ uv run uvicorn main:app --reload --port 8000
 
 Open http://localhost:8000/docs for interactive API documentation.
 
+### Quick Start (Docker)
+
+To run the API using Docker:
+
+```bash
+# Build and start the service
+docker-compose up -d --build
+```
+
+The API will be available at http://localhost:8000/docs.
+
+
 ---
 
 ## For Contributors: Development Setup
