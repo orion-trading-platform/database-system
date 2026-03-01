@@ -1,73 +1,91 @@
-"""Unit tests for user endpoints."""
+"""Unit tests for auth endpoints (replaces deleted /users tests)."""
 
 import pytest
 
 
-class TestUserEndpoints:
-    """Test cases for /users endpoints."""
+class TestAuthEndpoints:
+    """Test cases for /auth endpoints."""
 
-    def test_create_user_success(self, client, sample_user_data):
-        """Test successful user creation."""
-        response = client.post("/users", json=sample_user_data)
+    def test_register_success(self, client, sample_user_data):
+        """Test successful user registration."""
+        response = client.post("/auth/register", json=sample_user_data)
 
         assert response.status_code == 201
         data = response.json()
         assert data["email"] == sample_user_data["email"]
         assert "user_id" in data
-        assert "password_hash" not in data  # Should not expose password
+        assert "password_hash" not in data  # should not expose password hash
 
-    def test_create_user_duplicate_email(self, client, sample_user_data):
+    def test_register_duplicate_email(self, client, sample_user_data):
         """Test duplicate email returns 409."""
-        # Create first user
-        client.post("/users", json=sample_user_data)
+        # Register first time
+        client.post("/auth/register", json=sample_user_data)
 
-        # Try to create with same email
-        response = client.post("/users", json=sample_user_data)
+        # Register again with same email
+        response = client.post("/auth/register", json=sample_user_data)
 
         assert response.status_code == 409
-        assert "already registered" in response.json()["detail"]
+        assert "already registered" in response.json()["detail"].lower()
 
-    def test_create_user_invalid_email(self, client):
+    def test_register_invalid_email(self, client):
         """Test invalid email format returns 422."""
         response = client.post(
-            "/users", json={"email": "not-an-email", "password": "password123"}
+            "/auth/register",
+            json={"email": "not-an-email", "password": "password123"},
         )
-
         assert response.status_code == 422
 
-    def test_create_user_short_password(self, client):
-        """Test password too short returns 422."""
+    def test_register_short_password(self, client):
+        """Test password too short returns 422 (if enforced by schema)."""
         response = client.post(
-            "/users", json={"email": "test@example.com", "password": "short"}
+            "/auth/register",
+            json={"email": "test@example.com", "password": "short"},
         )
-
         assert response.status_code == 422
 
-    def test_get_user_by_id(self, client, sample_user_data):
-        """Test getting user by ID."""
-        # Create user
-        create_response = client.post("/users", json=sample_user_data)
-        user_id = create_response.json()["user_id"]
+    def test_login_success_returns_tokens(self, client, sample_user_data):
+        """Test login returns access and refresh tokens."""
+        client.post("/auth/register", json=sample_user_data)
 
-        # Get user
-        response = client.get(f"/users/{user_id}")
-
+        response = client.post("/auth/login", json=sample_user_data)
         assert response.status_code == 200
-        assert response.json()["email"] == sample_user_data["email"]
 
-    def test_get_user_by_email(self, client, sample_user_data):
-        """Test getting user by email."""
-        # Create user
-        client.post("/users", json=sample_user_data)
+        data = response.json()
+        assert "access_token" in data
+        assert "refresh_token" in data
+        assert isinstance(data["access_token"], str) and data["access_token"]
+        assert isinstance(data["refresh_token"], str) and data["refresh_token"]
 
-        # Get user by email
-        response = client.get(f"/users/{sample_user_data['email']}")
+    def test_login_wrong_password(self, client, sample_user_data):
+        """Test incorrect password returns 401."""
+        client.post("/auth/register", json=sample_user_data)
 
-        assert response.status_code == 200
-        assert response.json()["email"] == sample_user_data["email"]
+        response = client.post(
+            "/auth/login",
+            json={"email": sample_user_data["email"], "password": "wrongpassword"},
+        )
+        assert response.status_code == 401
+        assert "incorrect" in response.json()["detail"].lower()
 
-    def test_get_user_not_found(self, client):
-        """Test getting non-existent user returns 404."""
-        response = client.get("/users/99999")
+    def test_me_requires_auth(self, client):
+        """Test /auth/me requires bearer token."""
+        response = client.get("/auth/me")
+        assert response.status_code == 401
 
-        assert response.status_code == 404
+    def test_me_success_with_token(self, client, sample_user_data):
+        """Test /auth/me returns current user when authorized."""
+        client.post("/auth/register", json=sample_user_data)
+
+        login_res = client.post("/auth/login", json=sample_user_data)
+        access_token = login_res.json()["access_token"]
+
+        me_res = client.get(
+            "/auth/me",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+
+        assert me_res.status_code == 200
+        data = me_res.json()
+        assert data["email"] == sample_user_data["email"]
+        assert "password_hash" not in data
+        assert "user_id" in data

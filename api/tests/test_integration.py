@@ -2,34 +2,42 @@
 
 import pytest
 
+"""Integration tests that test complete user flows."""
+
+import pytest
+
 
 class TestTradingFlow:
     """Integration tests for complete trading workflows."""
 
     def test_user_registration_and_trading_flow(self, client, sample_ticker_data):
-        """Test complete flow: register -> fund account -> place order -> check holdings."""
-        # 1. Create user
-        user_response = client.post(
-            "/users", json={"email": "trader@test.com", "password": "securepass123"}
-        )
+        """Test complete flow: register -> login -> add to watchlist -> place order -> check active orders."""
+        creds = {"email": "trader@test.com", "password": "securepass123"}
+
+        # 1. Register user (replaces POST /users)
+        user_response = client.post("/auth/register", json=creds)
         assert user_response.status_code == 201
         user_id = user_response.json()["user_id"]
 
-        # 2. Create an account for the user (simulate account creation)
-        from models.sql_models import Account
+        # 2. Login to obtain token pair
+        login_response = client.post("/auth/login", json=creds)
+        assert login_response.status_code == 200
+        tokens = login_response.json()
+        access_token = tokens["access_token"]
+        assert access_token
 
-        # This would normally be done via an internal service
-        # For test, we directly use the fixture's db session
+        auth_headers = {"Authorization": f"Bearer {access_token}"}
 
-        # 3. Add ticker to watchlist
+        # 3. Add ticker to watchlist (optionally protected)
         watchlist_response = client.post(
             f"/watchlists/{user_id}",
             json={"ticker": sample_ticker_data.ticker_symbol},
+            headers=auth_headers,
         )
         assert watchlist_response.status_code == 201
 
         # 4. Verify watchlist
-        get_watchlist = client.get(f"/watchlists/{user_id}")
+        get_watchlist = client.get(f"/watchlists/{user_id}", headers=auth_headers)
         assert get_watchlist.status_code == 200
         assert len(get_watchlist.json()["items"]) == 1
 
@@ -43,16 +51,20 @@ class TestTradingFlow:
                 "quantity": 10.0,
                 "limit_price": 150.00,
             },
+            headers=auth_headers,
         )
         assert order_response.status_code == 201
 
         # 6. Verify order is in active orders
-        active_orders = client.get("/orders/active?ticker=AAPL")
+        active_orders = client.get("/orders/active?ticker=AAPL", headers=auth_headers)
         assert active_orders.status_code == 200
         assert len(active_orders.json()["orders"]) >= 1
 
     def test_market_data_to_snapshot_flow(self, client, sample_ticker_data):
         """Test flow: ingest market data -> update snapshot -> get top movers."""
+        # If market-data endpoints are protected in your app, you can authenticate here too.
+        # Otherwise, remove auth sections.
+
         # 1. Ingest multiple ticks
         for price in [150.00, 151.50, 152.00]:
             tick_response = client.post(
@@ -138,7 +150,6 @@ class TestTradingFlow:
         transactions = client.get(f"/transactions?account_id={account_id}")
         assert transactions.status_code == 200
         assert len(transactions.json()["transactions"]) == 2
-
 
 class TestSearchAndFilter:
     """Integration tests for search and filter functionality."""

@@ -9,15 +9,16 @@ from fastapi.responses import HTMLResponse
 from config import settings
 from database import bigtable as bt
 from database import cloudsql as sql
+from database import redis as rs
 from routers import (
     accounts,
+    auth,
     holdings,
     market_data,
     orders,
     snapshots,
     tickers,
     transactions,
-    users,
     watchlists,
 )
 
@@ -30,7 +31,10 @@ async def lifespan(app: FastAPI):
         sql.init_db()
         print("Local SQLite database initialized")
         print("In-memory Bigtable mock ready")
+    rs.get_token_store()
     yield
+
+    rs.cleanup()
     # Shutdown - cleanup database connections
     sql.cleanup()
     bt.cleanup()
@@ -45,15 +49,16 @@ app = FastAPI(
 A high-performance trading platform API built with:
 - **Cloud SQL** (PostgreSQL) for relational data (users, accounts, tickers, watchlists, market snapshots)
 - **Bigtable** for high-throughput time-series data (market data, orders, holdings, transactions)
+- **Redis** for session state (refresh tokens, password reset tokens) *(optional if you implemented it)*
 
 ### Cloud SQL Endpoints
-- `/users` - User authentication and management
+- `/auth` - Authentication (register/login/logout/refresh/me/password)
 - `/accounts` - Trading account balance management with optimistic locking
 - `/tickers` - Stock ticker directory
 - `/watchlists` - User's stock watchlists
 - `/snapshots` - Cached market snapshots for leaderboards
 
-### Bigtable Endpoints  
+### Bigtable Endpoints
 - `/market-data` - Real-time tick ingestion and historical data
 - `/orders` - Order placement and matching engine polling
 - `/holdings` - Portfolio holdings management
@@ -74,7 +79,7 @@ app.add_middleware(
 )
 
 # Include Cloud SQL routers
-app.include_router(users.router)
+app.include_router(auth.router)
 app.include_router(accounts.router)
 app.include_router(tickers.router)
 app.include_router(watchlists.router)

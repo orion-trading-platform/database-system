@@ -136,7 +136,9 @@ def seed_cloud_sql(num_users: int = 10, num_tickers: int = 20, clear: bool = Fal
 
         print("\nSample tickers created:")
         for ticker in tickers[:5]:
-            print(f"  - {ticker.ticker_symbol}: {ticker.company_name} ({ticker.sector})")
+            print(
+                f"  - {ticker.ticker_symbol}: {ticker.company_name} ({ticker.sector})"
+            )
 
     finally:
         db.close()
@@ -178,7 +180,11 @@ def seed_bigtable(num_tickers: int = 20):
 
         # Get accounts for orders/holdings
         accounts = db.query(Account).all()
-        account_ids = [f"ACC{a.account_id:03d}" for a in accounts] or ["ACC001", "ACC002", "ACC003"]
+        account_ids = [f"ACC{a.account_id:03d}" for a in accounts] or [
+            "ACC001",
+            "ACC002",
+            "ACC003",
+        ]
 
         # Seed orders
         order_count = 0
@@ -193,7 +199,9 @@ def seed_bigtable(num_tickers: int = 20):
                     "side": random.choice(["BUY", "SELL"]),
                     "quantity": float(random.randint(1, 100)),
                     "limit_price": round(random.uniform(50, 400), 2),
-                    "status": random.choice(["PENDING", "PENDING", "FILLED", "CANCELLED"]),
+                    "status": random.choice(
+                        ["PENDING", "PENDING", "FILLED", "CANCELLED"]
+                    ),
                 },
             )
             order_count += 1
@@ -203,7 +211,9 @@ def seed_bigtable(num_tickers: int = 20):
         holding_count = 0
         for account_id in account_ids:
             num_holdings = random.randint(2, 6)
-            held_tickers = random.sample(ticker_symbols, min(num_holdings, len(ticker_symbols)))
+            held_tickers = random.sample(
+                ticker_symbols, min(num_holdings, len(ticker_symbols))
+            )
             for ticker in held_tickers:
                 row_key = bt.create_row_key(account_id, ticker)
                 bt.write_row(
@@ -222,7 +232,9 @@ def seed_bigtable(num_tickers: int = 20):
         for account_id in account_ids:
             for _ in range(random.randint(3, 10)):
                 row_key = bt.create_row_key(account_id, bt.reverse_timestamp())
-                tx_type = random.choice(["DEPOSIT", "WITHDRAWAL", "TRADE", "TRADE", "TRADE"])
+                tx_type = random.choice(
+                    ["DEPOSIT", "WITHDRAWAL", "TRADE", "TRADE", "TRADE"]
+                )
                 amount = round(random.uniform(-5000, 10000), 2)
                 if tx_type == "DEPOSIT":
                     amount = abs(amount)

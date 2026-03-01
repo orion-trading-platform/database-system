@@ -30,5 +30,26 @@ class Settings(BaseSettings):
     api_version: str = "0.1.0"
     debug: bool = False
 
+    # Redis Configuration
+    redis_url: str = "redis://localhost:6379/0"
+    use_redis: bool | None = None
+    # Authentication Configuration
+    # Separate keys for access and refresh tokens (defaults for local/dev)
+    access_secret_key: str = "CHANGE_ME_ACCESS_SECRET"
+    refresh_secret_key: str = "CHANGE_ME_REFRESH_SECRET"
+
+    # Token lifetimes
+    access_token_expire_minutes: int = 15
+    refresh_token_expire_days: int = 30
+    reset_token_expire_minutes: int = 30
+
+    # Email / reset config
+    resend_api_key: str | None = None
+    reset_password_url: str = "http://localhost:3000/reset-password"
+    from_email: str = "noreply@example.com"
+
+    # Backwards-compatible single JWT secret (optional)
+    jwt_secret_key: str | None = None
+
 
 settings = Settings()
