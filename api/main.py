@@ -26,10 +26,13 @@ from routers import (
 async def lifespan(app: FastAPI):
     """Application lifespan handler for startup and shutdown."""
     # Startup - initialize database tables in local mode
+    sql.init_db()
+
     if settings.use_local_db:
-        sql.init_db()
         print("Local SQLite database initialized")
         print("In-memory Bigtable mock ready")
+    else:
+        print("Cloud SQL initialized")
     yield
     # Shutdown - cleanup database connections
     sql.cleanup()

@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     )
 
     # Local Development Mode
-    use_local_db: bool = True  # Set to False in production
+    use_local_db: bool = False  # Set to False in production
 
     # Cloud SQL Configuration
     cloudsql_instance_connection_name: str = ""

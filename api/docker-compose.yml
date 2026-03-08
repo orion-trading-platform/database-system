@@ -8,5 +8,5 @@ services:
     volumes:
       - .:/app
     environment:
-      - USE_LOCAL_DB=true
+      - USE_LOCAL_DB=false
     restart: unless-stopped

@@ -13,6 +13,7 @@ Base = declarative_base()
 
 # Global instances
 _engine: Any = None
+_connector: Any = None
 _SessionLocal: sessionmaker | None = None
 
 
@@ -29,10 +30,12 @@ def _create_cloudsql_engine():
     """Create a Cloud SQL engine using the Python Connector."""
     from google.cloud.sql.connector import Connector
 
-    connector = Connector()
+    global _connector
+    if _connector is None:
+        _connector = Connector()
 
     def get_connection():
-        return connector.connect(
+        return _connector.connect(
             settings.cloudsql_instance_connection_name,
             "pg8000",
             user=settings.cloudsql_user,
@@ -106,7 +109,10 @@ def init_db():
 
 def cleanup():
     """Cleanup database connections."""
-    global _engine
+    global _engine, _connector
     if _engine is not None:
         _engine.dispose()
         _engine = None
+    if _connector is not None:
+        _connector.close()
+        _connector = None
