@@ -51,5 +51,16 @@ class Settings(BaseSettings):
     # Backwards-compatible single JWT secret (optional)
     jwt_secret_key: str | None = None
 
+    # Auth provider: "supabase" (default) or "custom" (self-hosted JWT + Argon2)
+    auth_provider: str = "supabase"
+
+    # Supabase Configuration (required when auth_provider = "supabase")
+    supabase_url: str = ""
+    # The "service_role" key from Supabase Dashboard > Settings > API Keys
+    # (under "Legacy anon, service_role API keys" tab)
+    # Required for admin operations (list users, update passwords, etc.)
+    # The newer "Secret key" does NOT have sufficient admin permissions.
+    supabase_service_role_key: str = ""
+
 
 settings = Settings()

@@ -2,10 +2,6 @@
 
 import pytest
 
-"""Integration tests that test complete user flows."""
-
-import pytest
-
 
 class TestTradingFlow:
     """Integration tests for complete trading workflows."""

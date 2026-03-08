@@ -1,4 +1,9 @@
-"""Pytest configuration and fixtures for API tests."""
+"""Pytest configuration and fixtures for API tests.
+
+All tests run against CustomAuthService with an in-memory SQLite DB and
+InMemoryTokenStore, regardless of the AUTH_PROVIDER env var.  This ensures
+tests never hit real Supabase or Redis.
+"""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -7,6 +12,9 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from database.cloudsql import Base, get_db
+from database.redis import InMemoryTokenStore
+from services.auth_factory import get_auth_service, _get_store
+from services.custom_auth_service import CustomAuthService
 from main import app
 
 
@@ -36,8 +44,18 @@ def test_db():
 
 
 @pytest.fixture(scope="function")
-def client(test_db):
-    """Create a test client with database dependency override."""
+def token_store():
+    """Fresh in-memory token store per test."""
+    return InMemoryTokenStore()
+
+
+@pytest.fixture(scope="function")
+def client(test_db, token_store):
+    """Test client wired to CustomAuthService with test DB + in-memory token store.
+
+    Overrides get_db, _get_store, AND get_auth_service so that tests always
+    use CustomAuthService — even when AUTH_PROVIDER=supabase in .env.
+    """
 
     def override_get_db():
         try:
@@ -45,7 +63,15 @@ def client(test_db):
         finally:
             pass
 
+    def override_get_store():
+        return token_store
+
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[_get_store] = override_get_store
+    app.dependency_overrides[get_auth_service] = lambda: CustomAuthService(
+        db=test_db, store=token_store
+    )
+
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
