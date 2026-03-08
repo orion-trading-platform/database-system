@@ -30,6 +30,6 @@ def get_auth_service(
     if provider == "supabase":
         from services.supabase_auth_service import SupabaseAuthService
 
-        return SupabaseAuthService(store=store)
+        return SupabaseAuthService(db=db, store=store)
 
     raise RuntimeError(f"Unknown AUTH_PROVIDER: {provider!r}. Use 'supabase' or 'custom'.")

@@ -12,9 +12,11 @@ import jwt
 import requests
 import resend
 from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
 from supabase import create_client, Client
 
 from database.redis import TokenStore
+from models.sql_models import User
 from services.auth_service import AuthService, AuthUser, TokenPairResult
 
 ACCESS_SECRET = settings.access_secret_key
@@ -27,6 +29,11 @@ RESEND_API_KEY = settings.resend_api_key
 RESET_PASSWORD_URL = settings.reset_password_url
 FROM_EMAIL = settings.from_email
 
+# Sentinel password_hash for Supabase-managed users.
+# Passwords are stored in Supabase, not our DB — this value ensures
+# pwd_context.verify() can never accidentally match.
+SUPABASE_MANAGED_PASSWORD = "SUPABASE_MANAGED_NO_LOCAL_PASSWORD"
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -36,9 +43,13 @@ def _sha256(s: str) -> str:
     return hashlib.sha256(s.encode()).hexdigest()
 
 
-def _mint_access(user_id: str, email: str) -> str:
+def _norm(email: str) -> str:
+    return email.strip().lower()
+
+
+def _mint_access(user_id: int, email: str) -> str:
     payload = {
-        "sub": user_id,
+        "sub": str(user_id),
         "email": email,
         "type": "access",
         "exp": _now() + ACCESS_TTL,
@@ -48,11 +59,11 @@ def _mint_access(user_id: str, email: str) -> str:
     return jwt.encode(payload, ACCESS_SECRET, algorithm=ALGORITHM)
 
 
-def _mint_refresh(user_id: str, email: str = "") -> tuple[str, str, int]:
+def _mint_refresh(user_id: int, email: str = "") -> tuple[str, str, int]:
     jti = uuid4().hex
     ttl = int(REFRESH_TTL.total_seconds())
     payload = {
-        "sub": user_id,
+        "sub": str(user_id),
         "email": email,
         "type": "refresh",
         "exp": _now() + REFRESH_TTL,
@@ -91,7 +102,8 @@ def _new_supabase_client() -> Client:
 class SupabaseAuthService(AuthService):
     """Auth service backed by Supabase Auth + our own JWT minting."""
 
-    def __init__(self, store: TokenStore):
+    def __init__(self, db: Session, store: TokenStore):
+        self._db = db
         self._store = store
         # Admin client — NEVER call sign_in_with_password on this.
         # The SDK mutates its Authorization header after sign-in,
@@ -100,28 +112,55 @@ class SupabaseAuthService(AuthService):
 
     # -- helpers --
 
-    def _issue_tokens(self, user_id: str, email: str) -> TokenPairResult:
+    def _find_or_create_local_user(self, email: str) -> User:
+        """Ensure a row exists in our User table for this email."""
+        email = _norm(email)
+        user = self._db.query(User).filter(User.email == email).first()
+        if not user:
+            user = User(email=email, password_hash=SUPABASE_MANAGED_PASSWORD)
+            self._db.add(user)
+            self._db.commit()
+            self._db.refresh(user)
+        return user
+
+    def _issue_tokens(self, user_id: int, email: str) -> TokenPairResult:
         access = _mint_access(user_id, email)
         refresh, jti, ttl = _mint_refresh(user_id, email)
         self._store.setex(f"rt:{jti}", ttl, _sha256(refresh))
         return TokenPairResult(access_token=access, refresh_token=refresh)
 
-    @staticmethod
-    def _supa_user_to_auth_user(supa_user) -> AuthUser:
-        """Convert a Supabase user object to our AuthUser dataclass."""
-        created = supa_user.created_at or _now().isoformat()
+    def _to_auth_user(self, user: User) -> AuthUser:
         return AuthUser(
-            user_id=abs(hash(supa_user.id)) % (2**31),
-            email=supa_user.email,
-            created_at=str(created),
+            user_id=user.user_id,
+            email=user.email,
+            created_at=user.created_at.isoformat() if user.created_at else _now().isoformat(),
         )
+
+    def _find_supa_user_by_email(self, email: str):
+        """Find a Supabase user by email. Returns the Supabase user object or None."""
+        try:
+            users = self._admin_client.auth.admin.list_users()
+            for u in users:
+                if hasattr(u, "email") and u.email and u.email.lower() == _norm(email):
+                    return u
+        except Exception:
+            pass
+        return None
 
     # -- interface --
 
     def register(self, email: str, password: str) -> AuthUser:
+        email = _norm(email)
+
+        # Check our DB first for duplicate
+        existing = self._db.query(User).filter(User.email == email).first()
+        if existing:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
+
+        # Create in Supabase
         try:
-            res = self._admin_client.auth.admin.create_user(
-                {"email": email.strip().lower(), "password": password, "email_confirm": True}
+            self._admin_client.auth.admin.create_user(
+                {"email": email, "password": password, "email_confirm": True}
             )
         except Exception as e:
             msg = str(e).lower()
@@ -129,20 +168,23 @@ class SupabaseAuthService(AuthService):
                 raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Registration failed: {e}")
 
-        return self._supa_user_to_auth_user(res.user)
+        # Create canonical local user row
+        user = self._find_or_create_local_user(email)
+        return self._to_auth_user(user)
 
     def login(self, email: str, password: str) -> TokenPairResult:
         # Use a throwaway client so sign_in doesn't corrupt the admin client
         login_client = _new_supabase_client()
         try:
-            res = login_client.auth.sign_in_with_password(
-                {"email": email.strip().lower(), "password": password}
+            login_client.auth.sign_in_with_password(
+                {"email": _norm(email), "password": password}
             )
         except Exception:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect email or password")
 
-        supa_user = res.user
-        return self._issue_tokens(supa_user.id, supa_user.email)
+        # Ensure local user row exists and use its user_id
+        user = self._find_or_create_local_user(email)
+        return self._issue_tokens(user.user_id, user.email)
 
     def login_with_google(self, google_access_token: str) -> TokenPairResult:
         resp = requests.get(
@@ -154,33 +196,31 @@ class SupabaseAuthService(AuthService):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid Google token")
 
         info = resp.json()
-        google_email = info.get("email", "").strip().lower()
+        google_email = _norm(info.get("email", ""))
         if not google_email:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google account has no email")
 
         try:
-            users_response = self._admin_client.auth.admin.list_users()
-            existing = None
-            for u in users_response:
-                if hasattr(u, "email") and u.email and u.email.lower() == google_email:
-                    existing = u
-                    break
+            # Check if user exists in Supabase
+            supa_user = self._find_supa_user_by_email(google_email)
 
-            if existing:
-                return self._issue_tokens(existing.id, existing.email)
+            if not supa_user:
+                # Create in Supabase (no password — Google-only)
+                self._admin_client.auth.admin.create_user(
+                    {
+                        "email": google_email,
+                        "email_confirm": True,
+                        "user_metadata": {
+                            "name": info.get("name", ""),
+                            "picture": info.get("picture", ""),
+                            "provider": "google",
+                        },
+                    }
+                )
 
-            res = self._admin_client.auth.admin.create_user(
-                {
-                    "email": google_email,
-                    "email_confirm": True,
-                    "user_metadata": {
-                        "name": info.get("name", ""),
-                        "picture": info.get("picture", ""),
-                        "provider": "google",
-                    },
-                }
-            )
-            return self._issue_tokens(res.user.id, res.user.email)
+            # Ensure local user row exists and use its user_id
+            user = self._find_or_create_local_user(google_email)
+            return self._issue_tokens(user.user_id, user.email)
         except HTTPException:
             raise
         except Exception as e:
@@ -190,7 +230,7 @@ class SupabaseAuthService(AuthService):
 
     def refresh(self, refresh_token: str) -> TokenPairResult:
         payload = _decode_refresh(refresh_token)
-        user_id = payload["sub"]
+        user_id = int(payload["sub"])
         email = payload.get("email", "")
         jti = payload.get("jti")
         if not jti:
@@ -213,11 +253,17 @@ class SupabaseAuthService(AuthService):
 
     def get_current_user(self, access_token: str) -> AuthUser:
         payload = _decode_access(access_token)
-        supa_uid = payload["sub"]
+        user_id = int(payload["sub"])
         email = payload.get("email", "")
 
+        # Look up from our local DB for accurate created_at
+        user = self._db.query(User).filter(User.user_id == user_id).first()
+        if user:
+            return self._to_auth_user(user)
+
+        # Fallback if DB row somehow missing (shouldn't happen)
         return AuthUser(
-            user_id=abs(hash(supa_uid)) % (2**31),
+            user_id=user_id,
             email=email,
             created_at=_now().isoformat(),
         )
@@ -226,7 +272,6 @@ class SupabaseAuthService(AuthService):
         self, access_token: str, current_password: str, new_password: str
     ) -> None:
         payload = _decode_access(access_token)
-        supa_uid = payload["sub"]
         email = payload.get("email", "")
 
         if not email:
@@ -241,10 +286,15 @@ class SupabaseAuthService(AuthService):
         except Exception:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect password")
 
+        # Find Supabase user by email for the admin API call
+        supa_user = self._find_supa_user_by_email(email)
+        if not supa_user:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+
         # Update via admin client (uncontaminated)
         try:
             self._admin_client.auth.admin.update_user_by_id(
-                supa_uid, {"password": new_password}
+                supa_user.id, {"password": new_password}
             )
         except Exception as e:
             raise HTTPException(
@@ -252,20 +302,13 @@ class SupabaseAuthService(AuthService):
             )
 
     def forgot_password(self, email: str) -> None:
-        """Generate our own reset token, store in Redis, send via Resend (same as CustomAuthService)."""
-        email = email.strip().lower()
+        """Generate our own reset token, store in Redis, send via Resend."""
+        email = _norm(email)
 
-        # Check if user exists in Supabase (without revealing to caller)
-        try:
-            users = self._admin_client.auth.admin.list_users()
-            found = any(
-                hasattr(u, "email") and u.email and u.email.lower() == email
-                for u in users
-            )
-        except Exception:
-            found = False
+        # Check if user exists in Supabase
+        supa_user = self._find_supa_user_by_email(email)
 
-        if not found:
+        if not supa_user:
             print(f"[RESET DEBUG] Forgot password requested for unknown email: {email}")
             return  # Silent — don't reveal whether the email exists
 
@@ -286,19 +329,8 @@ class SupabaseAuthService(AuthService):
                 status.HTTP_400_BAD_REQUEST, "Invalid or expired reset token"
             )
 
-        # Find the Supabase user by email
-        try:
-            users = self._admin_client.auth.admin.list_users()
-            supa_user = None
-            for u in users:
-                if hasattr(u, "email") and u.email and u.email.lower() == email.lower():
-                    supa_user = u
-                    break
-        except Exception:
-            raise HTTPException(
-                status.HTTP_500_INTERNAL_SERVER_ERROR, "Failed to look up user"
-            )
-
+        # Find the Supabase user by email for the admin API call
+        supa_user = self._find_supa_user_by_email(email)
         if not supa_user:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid reset token")
 
