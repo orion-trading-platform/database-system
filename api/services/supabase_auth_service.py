@@ -10,7 +10,6 @@ from uuid import uuid4
 
 import jwt
 import requests
-import resend
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 from supabase import create_client, Client
@@ -18,6 +17,7 @@ from supabase import create_client, Client
 from database.redis import TokenStore
 from models.sql_models import User
 from services.auth_service import AuthService, AuthUser, TokenPairResult
+from services.email_service import send_password_reset_email
 
 ACCESS_SECRET = settings.access_secret_key
 REFRESH_SECRET = settings.refresh_secret_key
@@ -25,9 +25,6 @@ ALGORITHM = "HS256"
 ACCESS_TTL = timedelta(minutes=settings.access_token_expire_minutes)
 REFRESH_TTL = timedelta(days=settings.refresh_token_expire_days)
 RESET_TTL_MINUTES = settings.reset_token_expire_minutes
-RESEND_API_KEY = settings.resend_api_key
-RESET_PASSWORD_URL = settings.reset_password_url
-FROM_EMAIL = settings.from_email
 
 # Sentinel password_hash for Supabase-managed users.
 # Passwords are stored in Supabase, not our DB — this value ensures
@@ -318,7 +315,7 @@ class SupabaseAuthService(AuthService):
 
         # Store email (not user_id) so reset_password can look up the Supabase user
         self._store.setex(f"pr:{token_hash}", ttl, email)
-        _send_reset_email(email, raw_token)
+        send_password_reset_email(email, raw_token)
 
     def reset_password(self, token: str, new_password: str) -> None:
         """Verify our own reset token, then update password via Supabase admin API."""
@@ -345,34 +342,3 @@ class SupabaseAuthService(AuthService):
 
         # One-time use
         self._store.delete(f"pr:{token_hash}")
-
-
-# ---- email helper ----
-
-
-def _send_reset_email(email: str, token: str) -> None:
-    if not RESEND_API_KEY:
-        print(f"[RESET EMAIL to {email}] RESEND_API_KEY not configured, skipping")
-        print(f"[RESET TOKEN] {token}")
-        return
-
-    resend.api_key = RESEND_API_KEY
-    reset_url = f"{RESET_PASSWORD_URL}?token={token}"
-    try:
-        resend.Emails.send(
-            {
-                "from": FROM_EMAIL,
-                "to": email,
-                "subject": "Reset Your Password",
-                "html": f"""
-                <h1>Password Reset Request</h1>
-                <p>Click the link below to reset your password.
-                   This link expires in {RESET_TTL_MINUTES} minutes.</p>
-                <p><a href="{reset_url}">Reset Password</a></p>
-                <p>If you didn't request this, please ignore this email.</p>
-                """,
-            }
-        )
-        print(f"[RESET EMAIL] Successfully sent to {email}")
-    except Exception as e:
-        print(f"[RESET EMAIL ERROR] {e}")
