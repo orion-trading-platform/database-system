@@ -1,11 +1,21 @@
-"""Watchlists API endpoints."""
+"""Watchlists API endpoints (Bigtable)."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+import time
 
-from database.cloudsql import get_db
+from fastapi import APIRouter, HTTPException, status
+
+from database.bigtable import (
+    TABLE_TICKERS,
+    TABLE_USERS,
+    TABLE_WATCHLISTS,
+    create_row_key,
+    decode_int,
+    delete_row,
+    prefix_scan,
+    read_row,
+    write_row,
+)
 from models.schemas import WatchlistAdd, WatchlistItem, WatchlistRead
-from models.sql_models import Ticker, User, Watchlist
 
 router = APIRouter(prefix="/watchlists", tags=["Watchlists"])
 
@@ -16,23 +26,27 @@ router = APIRouter(prefix="/watchlists", tags=["Watchlists"])
     summary="Get user's watchlist",
     description="Retrieve all tickers in a user's watchlist.",
 )
-async def get_watchlist(u_id: int, db: Session = Depends(get_db)) -> WatchlistRead:
+async def get_watchlist(u_id: int) -> WatchlistRead:
     """Get a user's watchlist."""
     # Verify user exists
-    user = db.query(User).filter(User.user_id == u_id).first()
-    if not user:
+    if not read_row(TABLE_USERS, create_row_key("user", u_id)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",
         )
 
-    # Get watchlist items
-    items = db.query(Watchlist).filter(Watchlist.u_id == u_id).all()
+    prefix = f"watchlist#{u_id:020d}#".encode()
+    rows = prefix_scan(TABLE_WATCHLISTS, prefix, limit=1000)
 
-    return WatchlistRead(
-        u_id=u_id,
-        items=[WatchlistItem(id=item.id, ticker=item.ticker) for item in items],
-    )
+    items = []
+    for row_key, data in rows:
+        # row key: watchlist#{u_id:020d}#{ticker}
+        parts = row_key.decode().split("#")
+        ticker_symbol = parts[2] if len(parts) > 2 else ""
+        item_id = decode_int(data.get("id", b"\x00" * 8))
+        items.append(WatchlistItem(id=item_id, ticker=ticker_symbol))
+
+    return WatchlistRead(u_id=u_id, items=items)
 
 
 @router.post(
@@ -42,47 +56,35 @@ async def get_watchlist(u_id: int, db: Session = Depends(get_db)) -> WatchlistRe
     summary="Add ticker to watchlist",
     description="Add a stock ticker to a user's watchlist.",
 )
-async def add_to_watchlist(
-    u_id: int,
-    data: WatchlistAdd,
-    db: Session = Depends(get_db),
-) -> WatchlistItem:
+async def add_to_watchlist(u_id: int, data: WatchlistAdd) -> WatchlistItem:
     """Add a ticker to user's watchlist."""
     # Verify user exists
-    user = db.query(User).filter(User.user_id == u_id).first()
-    if not user:
+    if not read_row(TABLE_USERS, create_row_key("user", u_id)):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",
         )
 
     # Verify ticker exists
-    ticker = db.query(Ticker).filter(Ticker.ticker_symbol == data.ticker).first()
-    if not ticker:
+    ticker_key = f"ticker#{data.ticker}".encode()
+    if not read_row(TABLE_TICKERS, ticker_key):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Ticker not found",
         )
 
     # Check if already in watchlist
-    existing = (
-        db.query(Watchlist)
-        .filter(Watchlist.u_id == u_id, Watchlist.ticker == data.ticker)
-        .first()
-    )
-    if existing:
+    watchlist_key = f"watchlist#{u_id:020d}#{data.ticker}".encode()
+    if read_row(TABLE_WATCHLISTS, watchlist_key):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Ticker already in watchlist",
         )
 
-    # Add to watchlist
-    watchlist_item = Watchlist(u_id=u_id, ticker=data.ticker)
-    db.add(watchlist_item)
-    db.commit()
-    db.refresh(watchlist_item)
+    item_id = int(time.time() * 1_000_000)
+    write_row(TABLE_WATCHLISTS, watchlist_key, {"id": item_id})
 
-    return WatchlistItem(id=watchlist_item.id, ticker=watchlist_item.ticker)
+    return WatchlistItem(id=item_id, ticker=data.ticker)
 
 
 @router.delete(
@@ -91,23 +93,13 @@ async def add_to_watchlist(
     summary="Remove ticker from watchlist",
     description="Remove a stock ticker from a user's watchlist.",
 )
-async def remove_from_watchlist(
-    u_id: int,
-    ticker: str,
-    db: Session = Depends(get_db),
-) -> None:
+async def remove_from_watchlist(u_id: int, ticker: str) -> None:
     """Remove a ticker from user's watchlist."""
-    item = (
-        db.query(Watchlist)
-        .filter(Watchlist.u_id == u_id, Watchlist.ticker == ticker)
-        .first()
-    )
-
-    if not item:
+    watchlist_key = f"watchlist#{u_id:020d}#{ticker}".encode()
+    if not read_row(TABLE_WATCHLISTS, watchlist_key):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Watchlist item not found",
         )
 
-    db.delete(item)
-    db.commit()
+    delete_row(TABLE_WATCHLISTS, watchlist_key)

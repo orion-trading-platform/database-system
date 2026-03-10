@@ -11,6 +11,11 @@ TABLE_MARKET_DATA = "MarketData"
 TABLE_ORDERS = "Orders"
 TABLE_HOLDINGS = "Holdings"
 TABLE_TRANSACTIONS = "Transactions"
+TABLE_USERS = "Users"
+TABLE_ACCOUNTS = "Accounts"
+TABLE_TICKERS = "Tickers"
+TABLE_WATCHLISTS = "Watchlists"
+TABLE_SNAPSHOTS = "Snapshots"
 
 # Column family (used internally for Bigtable writes)
 _COLUMN_FAMILY = "cf_data"
@@ -244,6 +249,19 @@ def prefix_scan(
         results.append((row.row_key, data))
 
     return results
+
+
+def delete_row(table_name: str, row_key: bytes) -> None:
+    """Delete a row from a Bigtable table (or local storage in dev mode)."""
+    if _is_local_mode():
+        table = _get_local_table(table_name)
+        table.pop(row_key, None)
+        return
+
+    table = get_table(table_name)
+    row = table.direct_row(row_key)
+    row.delete()
+    row.commit()
 
 
 def cleanup():

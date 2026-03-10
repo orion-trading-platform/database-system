@@ -1,19 +1,46 @@
-"""Market Snapshots API endpoints."""
+"""Market Snapshots API endpoints (Bigtable)."""
 
+import time
 from datetime import UTC, datetime
+from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException, Query, status
 
-from database.cloudsql import get_db
-from models.schemas import (
-    MarketSnapshotList,
-    MarketSnapshotRead,
-    MarketSnapshotUpdate,
+from database.bigtable import (
+    TABLE_SNAPSHOTS,
+    TABLE_TICKERS,
+    decode_float,
+    decode_string,
+    prefix_scan,
+    read_row,
+    write_row,
 )
-from models.sql_models import MarketSnapshot, Ticker
+from models.schemas import MarketSnapshotList, MarketSnapshotRead, MarketSnapshotUpdate
 
 router = APIRouter(prefix="/snapshots", tags=["Market Snapshots"])
+
+
+def _data_to_snapshot(row_key: bytes, data: dict) -> MarketSnapshotRead:
+    # row key format: snapshot#{ticker_symbol}
+    parts = row_key.decode().split("#", 1)
+    ticker_symbol = parts[1] if len(parts) > 1 else ""
+
+    last_updated_us = decode_float(data.get("last_updated", b"\x00" * 8))
+    last_updated = (
+        datetime.fromtimestamp(last_updated_us / 1_000_000, tz=UTC)
+        if last_updated_us
+        else None
+    )
+
+    daily_change_raw = decode_float(data.get("daily_change_pct", b"\x00" * 8))
+    daily_change_pct = Decimal(str(daily_change_raw)) if data.get("daily_change_pct") else None
+
+    return MarketSnapshotRead(
+        ticker_symbol=ticker_symbol,
+        price=Decimal(str(decode_float(data.get("price", b"\x00" * 8)))),
+        daily_change_pct=daily_change_pct,
+        last_updated=last_updated,
+    )
 
 
 @router.get(
@@ -26,32 +53,26 @@ router = APIRouter(prefix="/snapshots", tags=["Market Snapshots"])
     ),
 )
 async def get_snapshots(
-    sort_by_change: bool = Query(
-        True, description="Sort by daily_change_pct descending"
-    ),
+    sort_by_change: bool = Query(True, description="Sort by daily_change_pct descending"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_db),
 ) -> MarketSnapshotList:
     """Get market snapshots with optional sorting by daily change."""
-    query = db.query(MarketSnapshot)
+    rows = prefix_scan(TABLE_SNAPSHOTS, b"snapshot#", limit=10000)
+    snapshots = [_data_to_snapshot(rk, d) for rk, d in rows]
 
-    # Get total count
-    total = query.count()
-
-    # Apply sorting
     if sort_by_change:
-        query = query.order_by(MarketSnapshot.daily_change_pct.desc())
+        snapshots.sort(
+            key=lambda s: float(s.daily_change_pct) if s.daily_change_pct is not None else 0.0,
+            reverse=True,
+        )
     else:
-        query = query.order_by(MarketSnapshot.ticker_symbol)
+        snapshots.sort(key=lambda s: s.ticker_symbol)
 
-    # Apply pagination
-    snapshots = query.offset(offset).limit(limit).all()
+    total = len(snapshots)
+    snapshots = snapshots[offset : offset + limit]
 
-    return MarketSnapshotList(
-        snapshots=[MarketSnapshotRead.model_validate(s) for s in snapshots],
-        total=total,
-    )
+    return MarketSnapshotList(snapshots=snapshots, total=total)
 
 
 @router.put(
@@ -60,42 +81,31 @@ async def get_snapshots(
     summary="Update market snapshot",
     description="Update or create a cached market snapshot for a ticker.",
 )
-async def update_snapshot(
-    data: MarketSnapshotUpdate,
-    db: Session = Depends(get_db),
-) -> MarketSnapshot:
+async def update_snapshot(data: MarketSnapshotUpdate) -> MarketSnapshotRead:
     """Update or create a market snapshot."""
     # Verify ticker exists
-    ticker = db.query(Ticker).filter(Ticker.ticker_symbol == data.ticker_symbol).first()
-    if not ticker:
+    ticker_key = f"ticker#{data.ticker_symbol}".encode()
+    if not read_row(TABLE_TICKERS, ticker_key):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Ticker not found",
         )
 
-    # Get existing snapshot or create new
-    snapshot = (
-        db.query(MarketSnapshot)
-        .filter(MarketSnapshot.ticker_symbol == data.ticker_symbol)
-        .first()
+    now_us = time.time() * 1_000_000
+    snapshot_key = f"snapshot#{data.ticker_symbol}".encode()
+    write_row(
+        TABLE_SNAPSHOTS,
+        snapshot_key,
+        {
+            "price": float(data.price),
+            "daily_change_pct": float(data.daily_change_pct) if data.daily_change_pct is not None else 0.0,
+            "last_updated": now_us,
+        },
     )
 
-    if snapshot:
-        # Update existing
-        snapshot.price = data.price
-        snapshot.daily_change_pct = data.daily_change_pct
-        snapshot.last_updated = datetime.now(UTC)
-    else:
-        # Create new
-        snapshot = MarketSnapshot(
-            ticker_symbol=data.ticker_symbol,
-            price=data.price,
-            daily_change_pct=data.daily_change_pct,
-            last_updated=datetime.now(UTC),
-        )
-        db.add(snapshot)
-
-    db.commit()
-    db.refresh(snapshot)
-
-    return snapshot
+    return MarketSnapshotRead(
+        ticker_symbol=data.ticker_symbol,
+        price=data.price,
+        daily_change_pct=data.daily_change_pct,
+        last_updated=datetime.fromtimestamp(now_us / 1_000_000, tz=UTC),
+    )

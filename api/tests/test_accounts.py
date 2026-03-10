@@ -1,37 +1,42 @@
-"""Unit tests for account endpoints."""
+"""Unit tests for account endpoints (Bigtable)."""
+
+import time
 
 import pytest
-from models.sql_models import Account, User
+
+from database import bigtable as bt
 
 
 class TestAccountEndpoints:
     """Test cases for /accounts endpoints."""
 
     @pytest.fixture
-    def user_with_account(self, test_db):
-        """Create a user with an account."""
-        user = User(
-            email="trader@example.com",
-            password_hash="hashed_password",
-        )
-        test_db.add(user)
-        test_db.commit()
+    def user_with_account(self):
+        """Create a user with an account in Bigtable."""
+        user_id = int(time.time() * 1_000_000)
+        user_key = bt.create_row_key("user", user_id)
+        bt.write_row(bt.TABLE_USERS, user_key, {
+            "email": "trader@example.com",
+            "password_hash": "hashed_password",
+            "created_at": user_id,
+        })
+        email_key = b"user_email#trader@example.com"
+        bt.write_row(bt.TABLE_USERS, email_key, {"user_id": user_id})
 
-        account = Account(
-            user_id=user.user_id,
-            balance=1000.00,
-            currency="USD",
-            version=1,
-        )
-        test_db.add(account)
-        test_db.commit()
-        test_db.refresh(account)
+        account_id = int(time.time() * 1_000_000) + 1
+        account_key = bt.create_row_key("account", account_id)
+        bt.write_row(bt.TABLE_ACCOUNTS, account_key, {
+            "user_id": user_id,
+            "balance": 1000.0,
+            "currency": "USD",
+            "version": 1,
+        })
 
-        return {"user": user, "account": account}
+        return {"user_id": user_id, "account_id": account_id}
 
     def test_get_balance(self, client, user_with_account):
         """Test getting account balance."""
-        account_id = user_with_account["account"].account_id
+        account_id = user_with_account["account_id"]
 
         response = client.get(f"/accounts/{account_id}/balance")
 
@@ -49,7 +54,7 @@ class TestAccountEndpoints:
 
     def test_update_balance_add_funds(self, client, user_with_account):
         """Test adding funds to account."""
-        account_id = user_with_account["account"].account_id
+        account_id = user_with_account["account_id"]
 
         response = client.patch(
             f"/accounts/{account_id}/balance",
@@ -63,7 +68,7 @@ class TestAccountEndpoints:
 
     def test_update_balance_withdraw_funds(self, client, user_with_account):
         """Test withdrawing funds from account."""
-        account_id = user_with_account["account"].account_id
+        account_id = user_with_account["account_id"]
 
         response = client.patch(
             f"/accounts/{account_id}/balance",
@@ -76,7 +81,7 @@ class TestAccountEndpoints:
 
     def test_update_balance_version_conflict(self, client, user_with_account):
         """Test version conflict returns 409."""
-        account_id = user_with_account["account"].account_id
+        account_id = user_with_account["account_id"]
 
         response = client.patch(
             f"/accounts/{account_id}/balance",
@@ -88,7 +93,7 @@ class TestAccountEndpoints:
 
     def test_update_balance_insufficient_funds(self, client, user_with_account):
         """Test withdrawal exceeding balance returns 400."""
-        account_id = user_with_account["account"].account_id
+        account_id = user_with_account["account_id"]
 
         response = client.patch(
             f"/accounts/{account_id}/balance",

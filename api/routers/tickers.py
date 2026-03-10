@@ -1,13 +1,29 @@
-"""Tickers API endpoints."""
+"""Tickers API endpoints (Bigtable)."""
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Query
 
-from database.cloudsql import get_db
+from database.bigtable import (
+    TABLE_TICKERS,
+    decode_string,
+    prefix_scan,
+)
 from models.schemas import TickerList, TickerRead
-from models.sql_models import Ticker
 
 router = APIRouter(prefix="/tickers", tags=["Tickers"])
+
+
+def _data_to_ticker(row_key: bytes, data: dict) -> TickerRead:
+    # row key format: ticker#{ticker_symbol}
+    parts = row_key.decode().split("#", 1)
+    ticker_symbol = parts[1] if len(parts) > 1 else ""
+    sector = decode_string(data.get("sector", b"")) or None
+    is_active = decode_string(data.get("is_active", b"True")) == "True"
+    return TickerRead(
+        ticker_symbol=ticker_symbol,
+        company_name=decode_string(data.get("company_name", b"")),
+        sector=sector,
+        is_active=is_active,
+    )
 
 
 @router.get(
@@ -25,32 +41,28 @@ async def list_tickers(
     active_only: bool = Query(True, description="Only return active tickers"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_db),
 ) -> TickerList:
     """List available tickers with optional filtering."""
-    query = db.query(Ticker)
+    # Fetch all ticker rows; filtering and pagination done in memory
+    rows = prefix_scan(TABLE_TICKERS, b"ticker#", limit=10000)
 
-    # Apply filters
-    if active_only:
-        query = query.filter(Ticker.is_active)
+    tickers = []
+    for row_key, data in rows:
+        ticker = _data_to_ticker(row_key, data)
 
-    if sector:
-        query = query.filter(Ticker.sector == sector)
+        if active_only and not ticker.is_active:
+            continue
+        if sector and ticker.sector != sector:
+            continue
+        if search:
+            s = search.lower()
+            if s not in ticker.ticker_symbol.lower() and s not in ticker.company_name.lower():
+                continue
 
-    if search:
-        search_pattern = f"%{search}%"
-        query = query.filter(
-            (Ticker.ticker_symbol.ilike(search_pattern))
-            | (Ticker.company_name.ilike(search_pattern))
-        )
+        tickers.append(ticker)
 
-    # Get total count
-    total = query.count()
+    tickers.sort(key=lambda t: t.ticker_symbol)
+    total = len(tickers)
+    tickers = tickers[offset : offset + limit]
 
-    # Apply pagination
-    tickers = query.order_by(Ticker.ticker_symbol).offset(offset).limit(limit).all()
-
-    return TickerList(
-        tickers=[TickerRead.model_validate(t) for t in tickers],
-        total=total,
-    )
+    return TickerList(tickers=tickers, total=total)

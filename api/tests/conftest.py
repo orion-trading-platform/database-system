@@ -2,53 +2,29 @@
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
-from database.cloudsql import Base, get_db
+from config import settings
+
+# Force local in-memory mode for all tests
+settings.use_local_db = True
+
+from database import bigtable as bt
 from main import app
 
 
-# Create in-memory SQLite database for testing
-TEST_DATABASE_URL = "sqlite:///:memory:"
+@pytest.fixture(autouse=True)
+def reset_bigtable():
+    """Reset in-memory Bigtable storage before and after each test."""
+    bt.cleanup()
+    yield
+    bt.cleanup()
 
 
 @pytest.fixture(scope="function")
-def test_db():
-    """Create a fresh test database for each test."""
-    engine = create_engine(
-        TEST_DATABASE_URL,
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-    # Create all tables
-    Base.metadata.create_all(bind=engine)
-
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-        Base.metadata.drop_all(bind=engine)
-
-
-@pytest.fixture(scope="function")
-def client(test_db):
-    """Create a test client with database dependency override."""
-
-    def override_get_db():
-        try:
-            yield test_db
-        finally:
-            pass
-
-    app.dependency_overrides[get_db] = override_get_db
+def client(reset_bigtable):
+    """Create a test client."""
     with TestClient(app) as test_client:
         yield test_client
-    app.dependency_overrides.clear()
 
 
 @pytest.fixture
@@ -58,16 +34,17 @@ def sample_user_data():
 
 
 @pytest.fixture
-def sample_ticker_data(test_db):
-    """Create sample ticker in database."""
-    from models.sql_models import Ticker
-
-    ticker = Ticker(
-        ticker_symbol="AAPL",
-        company_name="Apple Inc.",
-        sector="Technology",
-        is_active=True,
-    )
-    test_db.add(ticker)
-    test_db.commit()
-    return ticker
+def sample_ticker_data():
+    """Create sample ticker in Bigtable."""
+    ticker_key = b"ticker#AAPL"
+    bt.write_row(bt.TABLE_TICKERS, ticker_key, {
+        "company_name": "Apple Inc.",
+        "sector": "Technology",
+        "is_active": "True",
+    })
+    return {
+        "ticker_symbol": "AAPL",
+        "company_name": "Apple Inc.",
+        "sector": "Technology",
+        "is_active": True,
+    }
