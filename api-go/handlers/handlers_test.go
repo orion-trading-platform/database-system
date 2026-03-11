@@ -1,0 +1,855 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"trading-platform-api-go/database"
+	"trading-platform-api-go/models"
+)
+
+// newTestDB creates a local in-memory DB for handler tests.
+func newTestDB(t *testing.T) *database.DB {
+	t.Helper()
+	db, err := database.New(context.Background(), "", "", true)
+	if err != nil {
+		t.Fatalf("Failed to create test DB: %v", err)
+	}
+	return db
+}
+
+// ---------------------------------------------------------------------------
+// Health & Root (tested via main router, but we can test handlers directly)
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Users
+// ---------------------------------------------------------------------------
+
+func TestCreateUser(t *testing.T) {
+	db := newTestDB(t)
+	h := &UsersHandler{DB: db}
+
+	body := `{"email":"test@example.com","password":"securepass123"}`
+	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+
+	h.CreateUser(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var user models.UserRead
+	json.NewDecoder(w.Body).Decode(&user)
+	if user.Email != "test@example.com" {
+		t.Errorf("email = %q, want test@example.com", user.Email)
+	}
+	if user.UserID == 0 {
+		t.Error("user_id should not be 0")
+	}
+}
+
+func TestCreateUser_DuplicateEmail(t *testing.T) {
+	db := newTestDB(t)
+	h := &UsersHandler{DB: db}
+
+	body := `{"email":"dup@example.com","password":"securepass123"}`
+
+	// First create
+	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateUser(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("first create failed: %d", w.Code)
+	}
+
+	// Duplicate
+	req = httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	h.CreateUser(w, req)
+	if w.Code != http.StatusConflict {
+		t.Errorf("expected 409 for duplicate, got %d", w.Code)
+	}
+}
+
+func TestGetUser_ByID(t *testing.T) {
+	db := newTestDB(t)
+	h := &UsersHandler{DB: db}
+
+	// Create user first
+	body := `{"email":"lookup@example.com","password":"securepass123"}`
+	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateUser(w, req)
+
+	var created models.UserRead
+	json.NewDecoder(w.Body).Decode(&created)
+
+	// Look up by ID
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/users/%d", created.UserID), nil)
+	req.SetPathValue("user_id", fmt.Sprintf("%d", created.UserID))
+	w = httptest.NewRecorder()
+	h.GetUser(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var user models.UserRead
+	json.NewDecoder(w.Body).Decode(&user)
+	if user.Email != "lookup@example.com" {
+		t.Errorf("email = %q, want lookup@example.com", user.Email)
+	}
+}
+
+func TestGetUser_NotFound(t *testing.T) {
+	db := newTestDB(t)
+	h := &UsersHandler{DB: db}
+
+	req := httptest.NewRequest(http.MethodGet, "/users/999999", nil)
+	req.SetPathValue("user_id", "999999")
+	w := httptest.NewRecorder()
+	h.GetUser(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d", w.Code)
+	}
+}
+
+func TestGetUser_ByEmail(t *testing.T) {
+	db := newTestDB(t)
+	h := &UsersHandler{DB: db}
+
+	body := `{"email":"byemail@test.com","password":"securepass123"}`
+	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateUser(w, req)
+
+	// Look up by email
+	req = httptest.NewRequest(http.MethodGet, "/users/byemail@test.com", nil)
+	req.SetPathValue("user_id", "byemail@test.com")
+	w = httptest.NewRecorder()
+	h.GetUser(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var user models.UserRead
+	json.NewDecoder(w.Body).Decode(&user)
+	if user.Email != "byemail@test.com" {
+		t.Errorf("email = %q, want byemail@test.com", user.Email)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Accounts
+// ---------------------------------------------------------------------------
+
+func seedAccount(t *testing.T, db *database.DB, accountID int64, balance float64, version int64) {
+	t.Helper()
+	key := database.CreateRowKey("account", accountID)
+	db.WriteRow(context.Background(), database.TableAccounts, key, map[string]interface{}{
+		"balance":  balance,
+		"currency": "USD",
+		"version":  version,
+		"user_id":  int64(1),
+	})
+}
+
+func TestGetBalance(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{DB: db}
+	seedAccount(t, db, 1001, 5000.0, 1)
+
+	req := httptest.NewRequest(http.MethodGet, "/accounts/1001/balance", nil)
+	req.SetPathValue("account_id", "1001")
+	w := httptest.NewRecorder()
+	h.GetBalance(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var bal models.BalanceRead
+	json.NewDecoder(w.Body).Decode(&bal)
+	if bal.Balance != 5000.0 {
+		t.Errorf("balance = %v, want 5000", bal.Balance)
+	}
+	if bal.Currency != "USD" {
+		t.Errorf("currency = %q, want USD", bal.Currency)
+	}
+}
+
+func TestGetBalance_NotFound(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{DB: db}
+
+	req := httptest.NewRequest(http.MethodGet, "/accounts/9999/balance", nil)
+	req.SetPathValue("account_id", "9999")
+	w := httptest.NewRecorder()
+	h.GetBalance(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d", w.Code)
+	}
+}
+
+func TestUpdateBalance(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{DB: db}
+	seedAccount(t, db, 2001, 1000.0, 1)
+
+	body := `{"amount":500.0,"version":1}`
+	req := httptest.NewRequest(http.MethodPatch, "/accounts/2001/balance", bytes.NewBufferString(body))
+	req.SetPathValue("account_id", "2001")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.UpdateBalance(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var bal models.BalanceRead
+	json.NewDecoder(w.Body).Decode(&bal)
+	if bal.Balance != 1500.0 {
+		t.Errorf("balance = %v, want 1500", bal.Balance)
+	}
+	if bal.Version != 2 {
+		t.Errorf("version = %d, want 2", bal.Version)
+	}
+}
+
+func TestUpdateBalance_VersionConflict(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{DB: db}
+	seedAccount(t, db, 3001, 1000.0, 5)
+
+	body := `{"amount":100.0,"version":3}`
+	req := httptest.NewRequest(http.MethodPatch, "/accounts/3001/balance", bytes.NewBufferString(body))
+	req.SetPathValue("account_id", "3001")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.UpdateBalance(w, req)
+
+	if w.Code != http.StatusConflict {
+		t.Errorf("expected 409 for version conflict, got %d", w.Code)
+	}
+}
+
+func TestUpdateBalance_InsufficientFunds(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{DB: db}
+	seedAccount(t, db, 4001, 100.0, 1)
+
+	body := `{"amount":-500.0,"version":1}`
+	req := httptest.NewRequest(http.MethodPatch, "/accounts/4001/balance", bytes.NewBufferString(body))
+	req.SetPathValue("account_id", "4001")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.UpdateBalance(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for insufficient funds, got %d", w.Code)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Tickers
+// ---------------------------------------------------------------------------
+
+func seedTicker(t *testing.T, db *database.DB, symbol, company, sector string, active bool) {
+	t.Helper()
+	key := fmt.Sprintf("ticker#%s", symbol)
+	activeStr := "False"
+	if active {
+		activeStr = "True"
+	}
+	db.WriteRow(context.Background(), database.TableTickers, key, map[string]interface{}{
+		"company_name": company,
+		"sector":       sector,
+		"is_active":    activeStr,
+	})
+}
+
+func TestListTickers(t *testing.T) {
+	db := newTestDB(t)
+	h := &TickersHandler{DB: db}
+
+	seedTicker(t, db, "AAPL", "Apple Inc", "Technology", true)
+	seedTicker(t, db, "GOOG", "Alphabet Inc", "Technology", true)
+	seedTicker(t, db, "DEAD", "Dead Corp", "Energy", false)
+
+	req := httptest.NewRequest(http.MethodGet, "/tickers", nil)
+	w := httptest.NewRecorder()
+	h.ListTickers(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+
+	var result models.TickerList
+	json.NewDecoder(w.Body).Decode(&result)
+
+	// active_only defaults to true, so DEAD should be excluded
+	if result.Total != 2 {
+		t.Errorf("total = %d, want 2 (active only)", result.Total)
+	}
+}
+
+func TestListTickers_IncludeInactive(t *testing.T) {
+	db := newTestDB(t)
+	h := &TickersHandler{DB: db}
+
+	seedTicker(t, db, "AAPL", "Apple Inc", "Technology", true)
+	seedTicker(t, db, "DEAD", "Dead Corp", "Energy", false)
+
+	req := httptest.NewRequest(http.MethodGet, "/tickers?active_only=false", nil)
+	w := httptest.NewRecorder()
+	h.ListTickers(w, req)
+
+	var result models.TickerList
+	json.NewDecoder(w.Body).Decode(&result)
+	if result.Total != 2 {
+		t.Errorf("total = %d, want 2 (all tickers)", result.Total)
+	}
+}
+
+func TestListTickers_Search(t *testing.T) {
+	db := newTestDB(t)
+	h := &TickersHandler{DB: db}
+
+	seedTicker(t, db, "AAPL", "Apple Inc", "Technology", true)
+	seedTicker(t, db, "GOOG", "Alphabet Inc", "Technology", true)
+
+	req := httptest.NewRequest(http.MethodGet, "/tickers?search=apple", nil)
+	w := httptest.NewRecorder()
+	h.ListTickers(w, req)
+
+	var result models.TickerList
+	json.NewDecoder(w.Body).Decode(&result)
+	if result.Total != 1 {
+		t.Errorf("total = %d, want 1 (only Apple)", result.Total)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Market Data
+// ---------------------------------------------------------------------------
+
+func TestCreateTick(t *testing.T) {
+	db := newTestDB(t)
+	h := &MarketDataHandler{DB: db}
+
+	body := `{"ticker":"AAPL","price":150.5,"volume":1000,"source":"TEST"}`
+	req := httptest.NewRequest(http.MethodPost, "/market-data/ticks", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTick(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var tick models.MarketTickRead
+	json.NewDecoder(w.Body).Decode(&tick)
+	if tick.Ticker != "AAPL" || tick.Price != 150.5 {
+		t.Errorf("unexpected tick: %+v", tick)
+	}
+}
+
+func TestGetHistory(t *testing.T) {
+	db := newTestDB(t)
+	h := &MarketDataHandler{DB: db}
+
+	// Create a few ticks
+	for i := 0; i < 3; i++ {
+		body := fmt.Sprintf(`{"ticker":"MSFT","price":%d.5,"volume":100,"source":"TEST"}`, 200+i)
+		req := httptest.NewRequest(http.MethodPost, "/market-data/ticks", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.CreateTick(w, req)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/market-data/history?ticker=MSFT", nil)
+	w := httptest.NewRecorder()
+	h.GetHistory(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+
+	var result models.MarketHistoryRead
+	json.NewDecoder(w.Body).Decode(&result)
+	if len(result.Ticks) != 3 {
+		t.Errorf("expected 3 ticks, got %d", len(result.Ticks))
+	}
+}
+
+func TestGetHistory_MissingTicker(t *testing.T) {
+	db := newTestDB(t)
+	h := &MarketDataHandler{DB: db}
+
+	req := httptest.NewRequest(http.MethodGet, "/market-data/history", nil)
+	w := httptest.NewRecorder()
+	h.GetHistory(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for missing ticker, got %d", w.Code)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Orders
+// ---------------------------------------------------------------------------
+
+func TestCreateOrder(t *testing.T) {
+	db := newTestDB(t)
+	h := &OrdersHandler{DB: db}
+
+	body := `{"ticker":"AAPL","user_id":"user1","side":"BUY","quantity":10.0,"limit_price":150.0}`
+	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateOrder(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var order models.OrderRead
+	json.NewDecoder(w.Body).Decode(&order)
+	if order.Status != "PENDING" {
+		t.Errorf("status = %q, want PENDING", order.Status)
+	}
+	if order.Ticker != "AAPL" {
+		t.Errorf("ticker = %q, want AAPL", order.Ticker)
+	}
+}
+
+func TestGetActiveOrders(t *testing.T) {
+	db := newTestDB(t)
+	h := &OrdersHandler{DB: db}
+
+	// Create orders
+	for i := 0; i < 3; i++ {
+		body := fmt.Sprintf(`{"ticker":"TSLA","user_id":"u%d","side":"BUY","quantity":5.0,"limit_price":200.0}`, i)
+		req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.CreateOrder(w, req)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/orders/active?ticker=TSLA", nil)
+	w := httptest.NewRecorder()
+	h.GetActiveOrders(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+
+	var result models.ActiveOrdersList
+	json.NewDecoder(w.Body).Decode(&result)
+	if result.Total != 3 {
+		t.Errorf("expected 3 active orders, got %d", result.Total)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Holdings
+// ---------------------------------------------------------------------------
+
+func TestUpdateAndGetHolding(t *testing.T) {
+	db := newTestDB(t)
+	h := &HoldingsHandler{DB: db}
+
+	body := `{"ticker":"NVDA","quantity":50.0,"cost_basis":300.0}`
+	req := httptest.NewRequest(http.MethodPut, "/holdings/acc123", bytes.NewBufferString(body))
+	req.SetPathValue("acc_id", "acc123")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.UpdateHolding(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Get specific holding
+	req = httptest.NewRequest(http.MethodGet, "/holdings/acc123/NVDA", nil)
+	req.SetPathValue("acc_id", "acc123")
+	req.SetPathValue("ticker", "NVDA")
+	w = httptest.NewRecorder()
+	h.GetHolding(w, req)
+
+	var holding models.HoldingRead
+	json.NewDecoder(w.Body).Decode(&holding)
+	if holding.Quantity != 50.0 {
+		t.Errorf("quantity = %v, want 50", holding.Quantity)
+	}
+}
+
+func TestGetHolding_NotFound(t *testing.T) {
+	db := newTestDB(t)
+	h := &HoldingsHandler{DB: db}
+
+	req := httptest.NewRequest(http.MethodGet, "/holdings/acc999/ZZZ", nil)
+	req.SetPathValue("acc_id", "acc999")
+	req.SetPathValue("ticker", "ZZZ")
+	w := httptest.NewRecorder()
+	h.GetHolding(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200 (zero holding), got %d", w.Code)
+	}
+
+	var holding models.HoldingRead
+	json.NewDecoder(w.Body).Decode(&holding)
+	if holding.Quantity != 0.0 {
+		t.Errorf("expected zero quantity, got %v", holding.Quantity)
+	}
+}
+
+func TestGetHoldings_Portfolio(t *testing.T) {
+	db := newTestDB(t)
+	h := &HoldingsHandler{DB: db}
+
+	// Seed multiple holdings
+	for _, ticker := range []string{"AAPL", "GOOG", "MSFT"} {
+		body := fmt.Sprintf(`{"ticker":"%s","quantity":10.0,"cost_basis":100.0}`, ticker)
+		req := httptest.NewRequest(http.MethodPut, "/holdings/portfolio_acc", bytes.NewBufferString(body))
+		req.SetPathValue("acc_id", "portfolio_acc")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.UpdateHolding(w, req)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/holdings/portfolio_acc", nil)
+	req.SetPathValue("acc_id", "portfolio_acc")
+	w := httptest.NewRecorder()
+	h.GetHoldings(w, req)
+
+	var result models.PortfolioRead
+	json.NewDecoder(w.Body).Decode(&result)
+	if len(result.Holdings) != 3 {
+		t.Errorf("expected 3 holdings, got %d", len(result.Holdings))
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Transactions
+// ---------------------------------------------------------------------------
+
+func TestCreateTransaction(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{DB: db}
+
+	body := `{"account_id":"acc001","type":"DEPOSIT","amount":1000.0,"transaction_id":"tx-001"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var tx models.TransactionRead
+	json.NewDecoder(w.Body).Decode(&tx)
+	if tx.Type != "DEPOSIT" {
+		t.Errorf("type = %q, want DEPOSIT", tx.Type)
+	}
+	if tx.Amount != 1000.0 {
+		t.Errorf("amount = %v, want 1000", tx.Amount)
+	}
+}
+
+func TestGetTransactions(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{DB: db}
+
+	// Create several transactions
+	types := []string{"DEPOSIT", "TRADE", "WITHDRAWAL"}
+	for i, txType := range types {
+		body := fmt.Sprintf(`{"account_id":"txacc","type":"%s","amount":%d.0,"transaction_id":"tx-%d"}`, txType, (i+1)*100, i)
+		req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.CreateTransaction(w, req)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/transactions?account_id=txacc", nil)
+	w := httptest.NewRecorder()
+	h.GetTransactions(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+
+	var result models.TransactionList
+	json.NewDecoder(w.Body).Decode(&result)
+	if result.Total != 3 {
+		t.Errorf("expected 3 transactions, got %d", result.Total)
+	}
+}
+
+func TestGetTransactions_MissingAccountID(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{DB: db}
+
+	req := httptest.NewRequest(http.MethodGet, "/transactions", nil)
+	w := httptest.NewRecorder()
+	h.GetTransactions(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for missing account_id, got %d", w.Code)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Snapshots
+// ---------------------------------------------------------------------------
+
+func seedSnapshot(t *testing.T, db *database.DB, symbol string, price, change float64) {
+	t.Helper()
+	key := fmt.Sprintf("snapshot#%s", symbol)
+	db.WriteRow(context.Background(), database.TableSnapshots, key, map[string]interface{}{
+		"price":            price,
+		"daily_change_pct": change,
+		"last_updated":     float64(1700000000000000),
+	})
+}
+
+func TestGetSnapshots(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{DB: db}
+
+	seedSnapshot(t, db, "AAPL", 150.0, 2.5)
+	seedSnapshot(t, db, "GOOG", 140.0, -1.0)
+	seedSnapshot(t, db, "TSLA", 200.0, 5.0)
+
+	req := httptest.NewRequest(http.MethodGet, "/snapshots", nil)
+	w := httptest.NewRecorder()
+	h.GetSnapshots(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+
+	var result models.MarketSnapshotList
+	json.NewDecoder(w.Body).Decode(&result)
+	if result.Total != 3 {
+		t.Errorf("expected 3 snapshots, got %d", result.Total)
+	}
+
+	// Default sort is by daily_change_pct desc, so TSLA (5.0) should be first
+	if result.Snapshots[0].TickerSymbol != "TSLA" {
+		t.Errorf("expected TSLA first (highest change), got %s", result.Snapshots[0].TickerSymbol)
+	}
+}
+
+func TestUpdateSnapshot(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{DB: db}
+
+	// Need a ticker to exist first
+	seedTicker(t, db, "AMZN", "Amazon", "Technology", true)
+
+	body := `{"ticker_symbol":"AMZN","price":180.5,"daily_change_pct":3.2}`
+	req := httptest.NewRequest(http.MethodPut, "/snapshots", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.UpdateSnapshot(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var snap models.MarketSnapshotRead
+	json.NewDecoder(w.Body).Decode(&snap)
+	if snap.Price != 180.5 {
+		t.Errorf("price = %v, want 180.5", snap.Price)
+	}
+}
+
+func TestUpdateSnapshot_TickerNotFound(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{DB: db}
+
+	body := `{"ticker_symbol":"FAKE","price":100.0}`
+	req := httptest.NewRequest(http.MethodPut, "/snapshots", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.UpdateSnapshot(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d", w.Code)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Watchlists
+// ---------------------------------------------------------------------------
+
+func seedUserForWatchlist(t *testing.T, db *database.DB, userID int64) {
+	t.Helper()
+	key := database.CreateRowKey("user", userID)
+	db.WriteRow(context.Background(), database.TableUsers, key, map[string]interface{}{
+		"email":      "wl@test.com",
+		"created_at": userID,
+	})
+}
+
+func TestWatchlist_AddAndGet(t *testing.T) {
+	db := newTestDB(t)
+	h := &WatchlistsHandler{DB: db}
+	userID := int64(100001)
+	seedUserForWatchlist(t, db, userID)
+	seedTicker(t, db, "AAPL", "Apple", "Tech", true)
+
+	// Add to watchlist
+	body := `{"ticker":"AAPL"}`
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%d", userID), bytes.NewBufferString(body))
+	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.AddToWatchlist(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// Get watchlist
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/watchlists/%d", userID), nil)
+	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	w = httptest.NewRecorder()
+	h.GetWatchlist(w, req)
+
+	var wl models.WatchlistRead
+	json.NewDecoder(w.Body).Decode(&wl)
+	if len(wl.Items) != 1 {
+		t.Errorf("expected 1 watchlist item, got %d", len(wl.Items))
+	}
+	if wl.Items[0].Ticker != "AAPL" {
+		t.Errorf("ticker = %q, want AAPL", wl.Items[0].Ticker)
+	}
+}
+
+func TestWatchlist_DuplicateAdd(t *testing.T) {
+	db := newTestDB(t)
+	h := &WatchlistsHandler{DB: db}
+	userID := int64(100002)
+	seedUserForWatchlist(t, db, userID)
+	seedTicker(t, db, "GOOG", "Alphabet", "Tech", true)
+
+	body := `{"ticker":"GOOG"}`
+	for i := 0; i < 2; i++ {
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%d", userID), bytes.NewBufferString(body))
+		req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.AddToWatchlist(w, req)
+		if i == 1 && w.Code != http.StatusConflict {
+			t.Errorf("expected 409 for duplicate add, got %d", w.Code)
+		}
+	}
+}
+
+func TestWatchlist_Remove(t *testing.T) {
+	db := newTestDB(t)
+	h := &WatchlistsHandler{DB: db}
+	userID := int64(100003)
+	seedUserForWatchlist(t, db, userID)
+	seedTicker(t, db, "MSFT", "Microsoft", "Tech", true)
+
+	// Add
+	body := `{"ticker":"MSFT"}`
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%d", userID), bytes.NewBufferString(body))
+	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.AddToWatchlist(w, req)
+
+	// Remove
+	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/watchlists/%d/MSFT", userID), nil)
+	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	req.SetPathValue("ticker", "MSFT")
+	w = httptest.NewRecorder()
+	h.RemoveFromWatchlist(w, req)
+
+	if w.Code != http.StatusNoContent {
+		t.Errorf("expected 204, got %d", w.Code)
+	}
+
+	// Verify empty
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/watchlists/%d", userID), nil)
+	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	w = httptest.NewRecorder()
+	h.GetWatchlist(w, req)
+
+	var wl models.WatchlistRead
+	json.NewDecoder(w.Body).Decode(&wl)
+	if len(wl.Items) != 0 {
+		t.Errorf("expected 0 items after remove, got %d", len(wl.Items))
+	}
+}
+
+func TestWatchlist_RemoveNotFound(t *testing.T) {
+	db := newTestDB(t)
+	h := &WatchlistsHandler{DB: db}
+	userID := int64(100004)
+	seedUserForWatchlist(t, db, userID)
+
+	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/watchlists/%d/FAKE", userID), nil)
+	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	req.SetPathValue("ticker", "FAKE")
+	w := httptest.NewRecorder()
+	h.RemoveFromWatchlist(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d", w.Code)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Invalid JSON
+// ---------------------------------------------------------------------------
+
+func TestCreateUser_InvalidJSON(t *testing.T) {
+	db := newTestDB(t)
+	h := &UsersHandler{DB: db}
+
+	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString("not json"))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateUser(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for invalid JSON, got %d", w.Code)
+	}
+}
+
+func TestCreateOrder_InvalidJSON(t *testing.T) {
+	db := newTestDB(t)
+	h := &OrdersHandler{DB: db}
+
+	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString("{broken"))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateOrder(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400 for invalid JSON, got %d", w.Code)
+	}
+}
