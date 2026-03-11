@@ -51,11 +51,15 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
         time.sleep(0.001)  # ensure unique microsecond timestamps
 
         user_key = bt.create_row_key("user", user_id)
-        bt.write_row(bt.TABLE_USERS, user_key, {
-            "email": email,
-            "password_hash": hash_password(fake.password()),
-            "created_at": user_id,
-        })
+        bt.write_row(
+            bt.TABLE_USERS,
+            user_key,
+            {
+                "email": email,
+                "password_hash": hash_password(fake.password()),
+                "created_at": user_id,
+            },
+        )
         email_key = f"user_email#{email}".encode()
         bt.write_row(bt.TABLE_USERS, email_key, {"user_id": user_id})
         user_ids.append(user_id)
@@ -67,12 +71,16 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
         account_id = int(time.time() * 1_000_000)
         time.sleep(0.001)
         account_key = bt.create_row_key("account", account_id)
-        bt.write_row(bt.TABLE_ACCOUNTS, account_key, {
-            "user_id": user_id,
-            "balance": float(random.randint(1000, 100000)),
-            "currency": "USD",
-            "version": 1,
-        })
+        bt.write_row(
+            bt.TABLE_ACCOUNTS,
+            account_key,
+            {
+                "user_id": user_id,
+                "balance": float(random.randint(1000, 100000)),
+                "currency": "USD",
+                "version": 1,
+            },
+        )
         account_ids.append(account_id)
     print(f"  Created {len(account_ids)} accounts")
 
@@ -87,11 +95,15 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
 
         is_active = random.random() > 0.1
         ticker_key = f"ticker#{symbol}".encode()
-        bt.write_row(bt.TABLE_TICKERS, ticker_key, {
-            "company_name": fake.company(),
-            "sector": random.choice(SECTORS),
-            "is_active": str(is_active),
-        })
+        bt.write_row(
+            bt.TABLE_TICKERS,
+            ticker_key,
+            {
+                "company_name": fake.company(),
+                "sector": random.choice(SECTORS),
+                "is_active": str(is_active),
+            },
+        )
         ticker_symbols.append((symbol, is_active))
     print(f"  Created {len(ticker_symbols)} tickers")
 
@@ -114,11 +126,15 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
     for symbol in active_symbols:
         now_us = time.time() * 1_000_000
         snapshot_key = f"snapshot#{symbol}".encode()
-        bt.write_row(bt.TABLE_SNAPSHOTS, snapshot_key, {
-            "price": round(random.uniform(10, 500), 2),
-            "daily_change_pct": round(random.uniform(-10, 10), 2),
-            "last_updated": now_us,
-        })
+        bt.write_row(
+            bt.TABLE_SNAPSHOTS,
+            snapshot_key,
+            {
+                "price": round(random.uniform(10, 500), 2),
+                "daily_change_pct": round(random.uniform(-10, 10), 2),
+                "last_updated": now_us,
+            },
+        )
         snapshot_count += 1
     print(f"  Created {snapshot_count} market snapshots")
 
@@ -129,11 +145,15 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
         for _ in range(random.randint(5, 15)):
             price = base_price + random.uniform(-5, 5)
             row_key = bt.create_row_key(symbol, bt.reverse_timestamp())
-            bt.write_row(bt.TABLE_MARKET_DATA, row_key, {
-                "price": price,
-                "volume": random.randint(100, 10000),
-                "source": random.choice(["NYSE", "NASDAQ", "SEED"]),
-            })
+            bt.write_row(
+                bt.TABLE_MARKET_DATA,
+                row_key,
+                {
+                    "price": price,
+                    "volume": random.randint(100, 10000),
+                    "source": random.choice(["NYSE", "NASDAQ", "SEED"]),
+                },
+            )
             tick_count += 1
     print(f"  Created {tick_count} market data ticks")
 
@@ -144,12 +164,16 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
         timestamp = int(time.time() * 1_000_000)
         time.sleep(0.001)
         row_key = bt.create_row_key(symbol, "PENDING", timestamp)
-        bt.write_row(bt.TABLE_ORDERS, row_key, {
-            "u_id": str(random.choice(user_ids)) if user_ids else "unknown",
-            "side": random.choice(["BUY", "SELL"]),
-            "qty": float(random.randint(1, 100)),
-            "limit_price": round(random.uniform(50, 400), 2),
-        })
+        bt.write_row(
+            bt.TABLE_ORDERS,
+            row_key,
+            {
+                "u_id": str(random.choice(user_ids)) if user_ids else "unknown",
+                "side": random.choice(["BUY", "SELL"]),
+                "qty": float(random.randint(1, 100)),
+                "limit_price": round(random.uniform(50, 400), 2),
+            },
+        )
         order_count += 1
     print(f"  Created {order_count} orders")
 
@@ -160,10 +184,14 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
         held = random.sample(active_symbols, min(num_holdings, len(active_symbols)))
         for symbol in held:
             row_key = bt.create_row_key(str(account_id), symbol)
-            bt.write_row(bt.TABLE_HOLDINGS, row_key, {
-                "quantity": float(random.randint(10, 500)),
-                "cost_basis": round(random.uniform(50, 300), 2),
-            })
+            bt.write_row(
+                bt.TABLE_HOLDINGS,
+                row_key,
+                {
+                    "quantity": float(random.randint(10, 500)),
+                    "cost_basis": round(random.uniform(50, 300), 2),
+                },
+            )
             holding_count += 1
     print(f"  Created {holding_count} holdings")
 
@@ -172,17 +200,23 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
     for account_id in account_ids:
         for _ in range(random.randint(3, 10)):
             row_key = bt.create_row_key(str(account_id), bt.reverse_timestamp())
-            tx_type = random.choice(["DEPOSIT", "WITHDRAWAL", "TRADE", "TRADE", "TRADE"])
+            tx_type = random.choice(
+                ["DEPOSIT", "WITHDRAWAL", "TRADE", "TRADE", "TRADE"]
+            )
             amount = round(random.uniform(-5000, 10000), 2)
             if tx_type == "DEPOSIT":
                 amount = abs(amount)
             elif tx_type == "WITHDRAWAL":
                 amount = -abs(amount)
-            bt.write_row(bt.TABLE_TRANSACTIONS, row_key, {
-                "type": tx_type,
-                "amount": amount,
-                "transaction_id": fake.uuid4(),
-            })
+            bt.write_row(
+                bt.TABLE_TRANSACTIONS,
+                row_key,
+                {
+                    "type": tx_type,
+                    "amount": amount,
+                    "transaction_id": fake.uuid4(),
+                },
+            )
             tx_count += 1
     print(f"  Created {tx_count} transactions")
 

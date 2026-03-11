@@ -33,7 +33,9 @@ def _data_to_snapshot(row_key: bytes, data: dict) -> MarketSnapshotRead:
     )
 
     daily_change_raw = decode_float(data.get("daily_change_pct", b"\x00" * 8))
-    daily_change_pct = Decimal(str(daily_change_raw)) if data.get("daily_change_pct") else None
+    daily_change_pct = (
+        Decimal(str(daily_change_raw)) if data.get("daily_change_pct") else None
+    )
 
     return MarketSnapshotRead(
         ticker_symbol=ticker_symbol,
@@ -53,7 +55,9 @@ def _data_to_snapshot(row_key: bytes, data: dict) -> MarketSnapshotRead:
     ),
 )
 async def get_snapshots(
-    sort_by_change: bool = Query(True, description="Sort by daily_change_pct descending"),
+    sort_by_change: bool = Query(
+        True, description="Sort by daily_change_pct descending"
+    ),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> MarketSnapshotList:
@@ -63,7 +67,9 @@ async def get_snapshots(
 
     if sort_by_change:
         snapshots.sort(
-            key=lambda s: float(s.daily_change_pct) if s.daily_change_pct is not None else 0.0,
+            key=lambda s: float(s.daily_change_pct)
+            if s.daily_change_pct is not None
+            else 0.0,
             reverse=True,
         )
     else:
@@ -98,7 +104,9 @@ async def update_snapshot(data: MarketSnapshotUpdate) -> MarketSnapshotRead:
         snapshot_key,
         {
             "price": float(data.price),
-            "daily_change_pct": float(data.daily_change_pct) if data.daily_change_pct is not None else 0.0,
+            "daily_change_pct": float(data.daily_change_pct)
+            if data.daily_change_pct is not None
+            else 0.0,
             "last_updated": now_us,
         },
     )

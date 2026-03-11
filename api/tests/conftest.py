@@ -37,11 +37,15 @@ def sample_user_data():
 def sample_ticker_data():
     """Create sample ticker in Bigtable."""
     ticker_key = b"ticker#AAPL"
-    bt.write_row(bt.TABLE_TICKERS, ticker_key, {
-        "company_name": "Apple Inc.",
-        "sector": "Technology",
-        "is_active": "True",
-    })
+    bt.write_row(
+        bt.TABLE_TICKERS,
+        ticker_key,
+        {
+            "company_name": "Apple Inc.",
+            "sector": "Technology",
+            "is_active": "True",
+        },
+    )
     return {
         "ticker_symbol": "AAPL",
         "company_name": "Apple Inc.",

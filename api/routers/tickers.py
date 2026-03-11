@@ -56,7 +56,10 @@ async def list_tickers(
             continue
         if search:
             s = search.lower()
-            if s not in ticker.ticker_symbol.lower() and s not in ticker.company_name.lower():
+            if (
+                s not in ticker.ticker_symbol.lower()
+                and s not in ticker.company_name.lower()
+            ):
                 continue
 
         tickers.append(ticker)
