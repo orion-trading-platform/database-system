@@ -1,8 +1,10 @@
 """Pytest configuration and fixtures for API tests.
 
-All tests run against CustomAuthService with an in-memory SQLite DB and
+Auth tests run against CustomAuthService with an in-memory SQLite DB and
 InMemoryTokenStore, regardless of the AUTH_PROVIDER env var.  This ensures
 tests never hit real Supabase or Redis.
+
+Bigtable tests use the in-memory mock (USE_LOCAL_DB=true).
 """
 
 import pytest
@@ -11,16 +13,36 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from config import settings
+
+# Force local in-memory mode for all tests
+settings.use_local_db = True
+
+from database import bigtable as bt
 from database.cloudsql import Base, get_db
 from database.redis import InMemoryTokenStore
 from services.auth_factory import get_auth_service, _get_store
 from services.custom_auth_service import CustomAuthService
 from main import app
 
+TEST_DATABASE_URL = "sqlite://"
 
-# Create in-memory SQLite database for testing
-TEST_DATABASE_URL = "sqlite:///:memory:"
 
+# ---------------------------------------------------------------------------
+# Bigtable fixtures
+# ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def reset_bigtable():
+    """Reset in-memory Bigtable storage before and after each test."""
+    bt.cleanup()
+    yield
+    bt.cleanup()
+
+
+# ---------------------------------------------------------------------------
+# Auth fixtures (Cloud SQL + token store)
+# ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="function")
 def test_db():
@@ -50,7 +72,7 @@ def token_store():
 
 
 @pytest.fixture(scope="function")
-def client(test_db, token_store):
+def client(test_db, token_store, reset_bigtable):
     """Test client wired to CustomAuthService with test DB + in-memory token store.
 
     Overrides get_db, _get_store, AND get_auth_service so that tests always
@@ -74,8 +96,13 @@ def client(test_db, token_store):
 
     with TestClient(app) as test_client:
         yield test_client
+
     app.dependency_overrides.clear()
 
+
+# ---------------------------------------------------------------------------
+# Shared data fixtures
+# ---------------------------------------------------------------------------
 
 @pytest.fixture
 def sample_user_data():
@@ -84,16 +111,21 @@ def sample_user_data():
 
 
 @pytest.fixture
-def sample_ticker_data(test_db):
-    """Create sample ticker in database."""
-    from models.sql_models import Ticker
-
-    ticker = Ticker(
-        ticker_symbol="AAPL",
-        company_name="Apple Inc.",
-        sector="Technology",
-        is_active=True,
+def sample_ticker_data():
+    """Create sample ticker in Bigtable."""
+    ticker_key = b"ticker#AAPL"
+    bt.write_row(
+        bt.TABLE_TICKERS,
+        ticker_key,
+        {
+            "company_name": "Apple Inc.",
+            "sector": "Technology",
+            "is_active": "True",
+        },
     )
-    test_db.add(ticker)
-    test_db.commit()
-    return ticker
+    return {
+        "ticker_symbol": "AAPL",
+        "company_name": "Apple Inc.",
+        "sector": "Technology",
+        "is_active": True,
+    }

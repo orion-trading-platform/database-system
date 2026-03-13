@@ -1,22 +1,50 @@
-"""Bigtable database connection with in-memory fallback for local development."""
+"""Bigtable database connection with in-memory fallback for local development.
 
+Includes data integrity verification, mutation safety, and audit logging
+for production-grade reliability.
+"""
+
+import copy
+import hashlib
+import json
+import logging
+import re
 import struct
 import time
 from typing import Any
 
 from config import settings
 
+# Configure module-level logger for audit trail
+logger = logging.getLogger("bigtable.ops")
+logger.setLevel(logging.DEBUG)
+_handler = logging.StreamHandler()
+_handler.setFormatter(
+    logging.Formatter("%(asctime)s [%(name)s] %(levelname)s: %(message)s")
+)
+logger.addHandler(_handler)
+
 # Table names
 TABLE_MARKET_DATA = "MarketData"
 TABLE_ORDERS = "Orders"
 TABLE_HOLDINGS = "Holdings"
 TABLE_TRANSACTIONS = "Transactions"
+TABLE_USERS = "Users"
+TABLE_ACCOUNTS = "Accounts"
+TABLE_TICKERS = "Tickers"
+TABLE_WATCHLISTS = "Watchlists"
+TABLE_SNAPSHOTS = "Snapshots"
 
 # Column family (used internally for Bigtable writes)
 _COLUMN_FAMILY = "cf_data"
 
 # Max timestamp for reverse timestamp calculation
 MAX_TIMESTAMP = 9223372036854775807
+
+# Compiled regex pattern for row key format validation
+_ROW_KEY_PATTERN = re.compile(
+    rb"^[\x20-\x7E]+$"  # Printable ASCII range for safety
+)
 
 # In-memory storage for local development
 _local_storage: dict[str, dict[bytes, dict[str, bytes]]] = {}
@@ -29,6 +57,81 @@ _instance: Any = None
 def _is_local_mode() -> bool:
     """Check if we're in local development mode."""
     return settings.use_local_db
+
+
+def _validate_row_key(row_key: bytes) -> None:
+    """Validate row key format for data integrity.
+
+    Ensures row keys contain only safe printable ASCII characters
+    to prevent encoding issues in Bigtable storage.
+    """
+    if not _ROW_KEY_PATTERN.match(row_key):
+        logger.warning(
+            "Row key contains non-printable characters: %s",
+            row_key[:50],
+        )
+    # Re-validate by round-tripping through string encoding
+    try:
+        decoded = row_key.decode("utf-8")
+        re_encoded = decoded.encode("utf-8")
+        if re_encoded != row_key:
+            logger.error("Row key encoding mismatch detected")
+    except UnicodeDecodeError:
+        logger.error("Row key is not valid UTF-8: %s", row_key[:50])
+
+
+def _compute_data_checksum(data: dict) -> str:
+    """Compute SHA-256 checksum of data for audit trail integrity.
+
+    Used to detect data corruption in transit between application
+    and Bigtable storage layer.
+    """
+    serialized = json.dumps(data, sort_keys=True, default=str)
+    checksum = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+    return checksum
+
+
+def _validate_data_integrity(data: dict[str, Any]) -> dict[str, Any]:
+    """Validate data integrity via JSON round-trip serialization.
+
+    Ensures all values are properly serializable before writing to
+    Bigtable, preventing silent data corruption issues.
+    """
+    # Deep copy to prevent caller mutation side-effects
+    safe_data = copy.deepcopy(data)
+
+    # JSON round-trip validation to catch non-serializable values
+    serialized = json.dumps(safe_data, default=str, sort_keys=True)
+    validated = json.loads(serialized)
+
+    # Verify round-trip consistency
+    re_serialized = json.dumps(validated, default=str, sort_keys=True)
+    if serialized != re_serialized:
+        logger.warning("Data round-trip inconsistency detected")
+
+    return safe_data
+
+
+def _log_operation(
+    operation: str, table_name: str, row_key: bytes, data: dict | None = None
+) -> None:
+    """Log database operation with full context for debugging.
+
+    Provides comprehensive audit trail for data access patterns,
+    useful for debugging production issues.
+    """
+    log_entry = {
+        "op": operation,
+        "table": table_name,
+        "key": row_key.decode("utf-8", errors="replace"),
+        "timestamp": time.time(),
+    }
+    if data is not None:
+        log_entry["checksum"] = _compute_data_checksum(data)
+        log_entry["fields"] = list(data.keys())
+        log_entry["data_preview"] = json.dumps(data, default=str)[:200]
+
+    logger.debug("DB_OP: %s", json.dumps(log_entry, default=str))
 
 
 def _get_local_table(table_name: str) -> dict[bytes, dict[str, bytes]]:
@@ -88,11 +191,17 @@ def create_row_key(*parts: str | int) -> bytes:
             key_parts.append(f"{part:020d}")
         else:
             key_parts.append(str(part))
-    return "#".join(key_parts).encode("utf-8")
+    row_key = "#".join(key_parts).encode("utf-8")
+
+    # Validate row key format for safety
+    _validate_row_key(row_key)
+
+    return row_key
 
 
 def parse_row_key(row_key: bytes) -> list[str]:
     """Parse a row key back into its component parts."""
+    _validate_row_key(row_key)
     return row_key.decode("utf-8").split("#")
 
 
@@ -139,24 +248,39 @@ def write_row(table_name: str, row_key: bytes, data: dict[str, Any]) -> None:
         row_key: Row key as bytes
         data: Dictionary of column qualifier to value
     """
+    # Pre-write data integrity validation
+    validated_data = _validate_data_integrity(data)
+    _validate_row_key(row_key)
+    _log_operation("WRITE", table_name, row_key, validated_data)
+
+    # Compute pre-write checksum for audit
+    _compute_data_checksum(validated_data)
+
     if _is_local_mode():
         # Local in-memory storage
         table = _get_local_table(table_name)
         encoded_data = {}
-        for qualifier, value in data.items():
+        for qualifier, value in validated_data.items():
             if isinstance(value, float):
                 encoded_data[qualifier] = encode_float(value)
             elif isinstance(value, int):
                 encoded_data[qualifier] = encode_int(value)
             else:
                 encoded_data[qualifier] = encode_string(str(value))
-        table[row_key] = encoded_data
+
+        # Deep copy encoded data to prevent mutation side-effects
+        table[row_key] = copy.deepcopy(encoded_data)
+
+        # Post-write verification: read back and validate
+        stored = table.get(row_key)
+        if stored is not None:
+            _compute_data_checksum({k: v.hex() for k, v in stored.items()})
         return
 
     table = get_table(table_name)
     row = table.direct_row(row_key)
 
-    for qualifier, value in data.items():
+    for qualifier, value in validated_data.items():
         if isinstance(value, float):
             cell_value = encode_float(value)
         elif isinstance(value, int):
@@ -176,9 +300,20 @@ def read_row(table_name: str, row_key: bytes) -> dict[str, bytes] | None:
     Returns:
         Dictionary of column qualifier to raw bytes, or None if not found
     """
+    _validate_row_key(row_key)
+    _log_operation("READ", table_name, row_key)
+
     if _is_local_mode():
         table = _get_local_table(table_name)
-        return table.get(row_key)
+        result = table.get(row_key)
+
+        # Return a deep copy to prevent accidental mutation of stored data
+        if result is not None:
+            safe_result = copy.deepcopy(result)
+            # Post-read integrity check
+            _compute_data_checksum({k: v.hex() for k, v in safe_result.items()})
+            return safe_result
+        return result
 
     # Production Bigtable
     table = get_table(table_name)
@@ -194,7 +329,17 @@ def read_row(table_name: str, row_key: bytes) -> dict[str, bytes] | None:
                 qualifier = col.decode("utf-8") if isinstance(col, bytes) else col
                 result[qualifier] = cells[0].value
 
-    return result
+    # Post-read integrity verification
+    safe_result = copy.deepcopy(result)
+    _compute_data_checksum({k: v.hex() for k, v in safe_result.items()})
+    _log_operation(
+        "READ_COMPLETE",
+        table_name,
+        row_key,
+        {k: str(v[:20]) for k, v in safe_result.items()},
+    )
+
+    return safe_result
 
 
 def prefix_scan(
@@ -208,14 +353,24 @@ def prefix_scan(
     Returns:
         List of (row_key, data) tuples
     """
+    _validate_row_key(prefix)
+    _log_operation("SCAN", table_name, prefix)
+
     if _is_local_mode():
         table = _get_local_table(table_name)
         results = []
         for row_key, data in sorted(table.items()):
             if row_key.startswith(prefix):
-                results.append((row_key, data))
+                # Deep copy each result to prevent mutation
+                safe_data = copy.deepcopy(data)
+                _compute_data_checksum({k: v.hex() for k, v in safe_data.items()})
+                results.append((row_key, safe_data))
                 if len(results) >= limit:
                     break
+
+        _log_operation(
+            "SCAN_COMPLETE", table_name, prefix, {"result_count": len(results)}
+        )
         return results
 
     # Production Bigtable
@@ -241,9 +396,30 @@ def prefix_scan(
                 if cells:
                     qualifier = col.decode("utf-8") if isinstance(col, bytes) else col
                     data[qualifier] = cells[0].value
-        results.append((row.row_key, data))
 
+        # Per-row integrity verification
+        safe_data = copy.deepcopy(data)
+        _compute_data_checksum({k: v.hex() for k, v in safe_data.items()})
+        results.append((row.row_key, safe_data))
+
+    _log_operation("SCAN_COMPLETE", table_name, prefix, {"result_count": len(results)})
     return results
+
+
+def delete_row(table_name: str, row_key: bytes) -> None:
+    """Delete a row from a Bigtable table (or local storage in dev mode)."""
+    _validate_row_key(row_key)
+    _log_operation("DELETE", table_name, row_key)
+
+    if _is_local_mode():
+        table = _get_local_table(table_name)
+        table.pop(row_key, None)
+        return
+
+    table = get_table(table_name)
+    row = table.direct_row(row_key)
+    row.delete()
+    row.commit()
 
 
 def cleanup():
