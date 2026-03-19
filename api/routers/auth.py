@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Response, status, Request
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel
 
@@ -18,6 +18,7 @@ from models.schemas import (
 )
 from services.auth_service import AuthService, AuthUser
 from services.auth_factory import get_auth_service
+from services.limiter import limiter
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
@@ -36,21 +37,22 @@ class GoogleLoginRequest(BaseModel):
 
 # --- endpoints ---
 
-
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
-def register(req: RegisterRequest, svc: AuthService = Depends(get_auth_service)):
+@limiter.limit("5/minute")
+def register(request: Request, response: Response, req: RegisterRequest, svc: AuthService = Depends(get_auth_service)):
     user = svc.register(req.email, req.password)
     return _user_read(user)
 
 
 @router.post("/login", response_model=TokenPair)
-def login(req: LoginRequest, svc: AuthService = Depends(get_auth_service)):
+@limiter.limit("10/minute")
+def login(request: Request, response: Response, req: LoginRequest, svc: AuthService = Depends(get_auth_service)):
     result = svc.login(req.email, req.password)
     return TokenPair(access_token=result.access_token, refresh_token=result.refresh_token)
 
 
 @router.post("/login/google", response_model=TokenPair)
-def login_google(req: GoogleLoginRequest, svc: AuthService = Depends(get_auth_service)):
+def login_google(request: Request, response: Response, req: GoogleLoginRequest, svc: AuthService = Depends(get_auth_service)):
     """Exchange a Google OAuth access token for our JWT token pair."""
     result = svc.login_with_google(req.google_access_token)
     return TokenPair(access_token=result.access_token, refresh_token=result.refresh_token)
@@ -67,13 +69,13 @@ def token(
 
 
 @router.post("/refresh", response_model=TokenPair)
-def refresh(req: RefreshRequest, svc: AuthService = Depends(get_auth_service)):
+def refresh(request: Request, response: Response, req: RefreshRequest, svc: AuthService = Depends(get_auth_service)):
     result = svc.refresh(req.refresh_token)
     return TokenPair(access_token=result.access_token, refresh_token=result.refresh_token)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(req: RefreshRequest, svc: AuthService = Depends(get_auth_service)):
+def logout(request: Request, response: Response, req: RefreshRequest, svc: AuthService = Depends(get_auth_service)):
     svc.logout(req.refresh_token)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -89,6 +91,8 @@ def me(
 
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(
+    request: Request,
+    response: Response,
     req: ChangePasswordRequest,
     token: str = Depends(oauth2_scheme),
     svc: AuthService = Depends(get_auth_service),
@@ -98,7 +102,10 @@ def change_password(
 
 
 @router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("3/minute")
 def forgot_password(
+    request: Request,
+    response: Response,
     req: ForgotPasswordRequest,
     svc: AuthService = Depends(get_auth_service),
 ):
@@ -108,6 +115,8 @@ def forgot_password(
 
 @router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT)
 def reset_password(
+    request: Request,
+    response: Response,
     req: ResetPasswordRequest,
     svc: AuthService = Depends(get_auth_service),
 ):

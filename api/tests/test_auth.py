@@ -1,6 +1,7 @@
 """Auth endpoint tests against CustomAuthService (in-memory SQLite + InMemoryTokenStore)."""
 
 import pytest
+import uuid
 from fastapi.testclient import TestClient
 
 
@@ -13,11 +14,12 @@ USER_PASSWORD = "strongpass123"
 
 
 def _register(client: TestClient, email=USER_EMAIL, password=USER_PASSWORD):
-    return client.post("/auth/register", json={"email": email, "password": password})
-
+    random_ip = str(uuid.uuid4())
+    return client.post("/auth/register", json={"email": email, "password": password}, headers={"X-Forwarded-For": random_ip})
 
 def _login(client: TestClient, email=USER_EMAIL, password=USER_PASSWORD):
-    return client.post("/auth/login", json={"email": email, "password": password})
+    random_ip = str(uuid.uuid4())
+    return client.post("/auth/login", json={"email": email, "password": password}, headers={"X-Forwarded-For": random_ip})
 
 
 def _auth_header(access_token: str) -> dict:
@@ -339,3 +341,46 @@ class TestAuthLifecycle:
             ).status_code
             == 401
         )
+
+
+
+# ---------------------------------------------------------------------------
+# Rate Limiting
+# ---------------------------------------------------------------------------
+
+class TestRateLimiting:
+    def test_login_rate_limit(self, client):
+        # Use a unique IP so we don't pollute the rate limits of other tests
+        headers = {"X-Forwarded-For": "192.168.1.100"}
+        
+        # First 10 requests should process normally (might be 401s due to bad creds, but not 429)
+        for _ in range(10):
+            resp = client.post("/auth/login", json={"email": "a@b.com", "password": "x"}, headers=headers)
+            assert resp.status_code != 429
+            
+        # 11th request must hit the rate limit
+        resp = client.post("/auth/login", json={"email": "a@b.com", "password": "x"}, headers=headers)
+        assert resp.status_code == 429
+        assert "Retry-After" in resp.headers
+
+    def test_register_rate_limit(self, client):
+        headers = {"X-Forwarded-For": "192.168.1.101"}
+        
+        for _ in range(5):
+            resp = client.post("/auth/register", json={"email": "a@b.com", "password": "strongpass123"}, headers=headers)
+            assert resp.status_code != 429
+
+        resp = client.post("/auth/register", json={"email": "a@b.com", "password": "strongpass123"}, headers=headers)
+        assert resp.status_code == 429
+        assert "Retry-After" in resp.headers
+
+    def test_forgot_password_rate_limit(self, client):
+        headers = {"X-Forwarded-For": "192.168.1.102"}
+        
+        for _ in range(3):
+            resp = client.post("/auth/forgot-password", json={"email": USER_EMAIL}, headers=headers)
+            assert resp.status_code != 429
+
+        resp = client.post("/auth/forgot-password", json={"email": USER_EMAIL}, headers=headers)
+        assert resp.status_code == 429
+        assert "Retry-After" in resp.headers

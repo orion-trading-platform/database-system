@@ -22,6 +22,10 @@ from routers import (
     users,
     watchlists,
 )
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware  # <-- ADD THIS IMPORT
+from services.limiter import limiter
 
 
 @asynccontextmanager
@@ -70,6 +74,11 @@ A high-performance trading platform API built with:
     docs_url=None,  # Disable default Swagger UI
     redoc_url=None,  # Disable ReDoc
 )
+
+# Rate Limiting Setup
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
 
 # CORS Configuration
 app.add_middleware(

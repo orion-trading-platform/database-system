@@ -24,12 +24,13 @@ dependencies = [
     "python-multipart>=0.0.22",
     "supabase>=2.0.0",
     "requests>=2.31.0",
+    "slowapi>=0.1.9",
 ]
 
 [project.optional-dependencies]
 dev = [
     "ruff>=0.2.0",
-    "pytest>=8.0.0",
+    "pytest>=8.2.0",
     "httpx>=0.26.0",
     "faker>=24.0.0",
 ]
