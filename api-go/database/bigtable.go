@@ -180,8 +180,7 @@ func (db *DB) WriteRow(ctx context.Context, tableName, rowKey string, data map[s
 }
 
 // WriteRowRaw writes a row using pre-encoded cell values (qualifier → UTF-8 or numeric
-// encoding as produced by EncodeFloat / EncodeString / EncodeInt). Callers that build
-// columns explicitly avoid map[string]interface{} at the application layer.
+// encoding as produced by EncodeFloat / EncodeString / EncodeInt).
 func (db *DB) WriteRowRaw(ctx context.Context, tableName, rowKey string, data map[string][]byte) error {
 	if db.useLocal {
 		db.mu.Lock()
