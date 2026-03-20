@@ -23,6 +23,7 @@ const (
 	TableTickers      = "Tickers"
 	TableWatchlists   = "Watchlists"
 	TableSnapshots    = "Snapshots"
+	TableLedger       = "Ledger"
 
 	ColumnFamily = "cf_data"
 	MaxTimestamp = 9223372036854775807
@@ -174,6 +175,35 @@ func (db *DB) WriteRow(ctx context.Context, tableName, rowKey string, data map[s
 	mut := bigtable.NewMutation()
 	for qualifier, value := range data {
 		mut.Set(ColumnFamily, qualifier, bigtable.Now(), encodeValue(value))
+	}
+	return tbl.Apply(ctx, rowKey, mut)
+}
+
+// WriteRowRaw writes a row using pre-encoded cell values (qualifier → UTF-8 or numeric
+// encoding as produced by EncodeFloat / EncodeString / EncodeInt). Callers that build
+// columns explicitly avoid map[string]interface{} at the application layer.
+func (db *DB) WriteRowRaw(ctx context.Context, tableName, rowKey string, data map[string][]byte) error {
+	if db.useLocal {
+		db.mu.Lock()
+		defer db.mu.Unlock()
+
+		table := db.getLocalTable(tableName)
+		encoded := make(map[string][]byte, len(data))
+		for k, v := range data {
+			cp := make([]byte, len(v))
+			copy(cp, v)
+			encoded[k] = cp
+		}
+		table[rowKey] = encoded
+		return nil
+	}
+
+	tbl := db.client.Open(tableName)
+	mut := bigtable.NewMutation()
+	for qualifier, value := range data {
+		val := make([]byte, len(value))
+		copy(val, value)
+		mut.Set(ColumnFamily, qualifier, bigtable.Now(), val)
 	}
 	return tbl.Apply(ctx, rowKey, mut)
 }

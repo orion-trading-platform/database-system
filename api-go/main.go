@@ -11,6 +11,7 @@ import (
 
 	"trading-platform-api-go/database"
 	"trading-platform-api-go/handlers"
+	"trading-platform-api-go/ledger"
 )
 
 func main() {
@@ -102,6 +103,16 @@ func main() {
 	transactionsH := &handlers.TransactionsHandler{DB: db}
 	r.Post("/transactions", transactionsH.CreateTransaction)
 	r.Get("/transactions", transactionsH.GetTransactions)
+
+	// Ledger API
+	ledgerRepo := &ledger.Repository{DB: db}
+	ledgerSvc := &ledger.Service{Repo: ledgerRepo}
+	ledgerH := &handlers.LedgerHandler{Svc: ledgerSvc}
+	r.Route("/api/ledger", func(r chi.Router) {
+		r.Get("/summary", ledgerH.GetSummary)
+		r.Get("/activity", ledgerH.GetActivity)
+		r.Get("/activity/{id}", ledgerH.GetActivityByID)
+	})
 
 	addr := ":" + cfg.Port
 	log.Printf("Starting server on %s", addr)

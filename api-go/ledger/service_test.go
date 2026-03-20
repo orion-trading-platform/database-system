@@ -1,0 +1,222 @@
+package ledger
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"trading-platform-api-go/database"
+	"trading-platform-api-go/models"
+)
+
+func seedActivity(t *testing.T, db *database.DB, account string, ts time.Time, id, typ, status string, symbol *string) {
+	t.Helper()
+	rev := database.ReverseTimestamp(ts.UnixMicro())
+	d := models.ActivityDetail{
+		ActivityItem: models.ActivityItem{
+			ID:        id,
+			Timestamp: ts.UTC().Format(time.RFC3339),
+			Type:      typ,
+			Status:    status,
+			Symbol:    symbol,
+			Fee:       1.25,
+		},
+	}
+	if err := WriteActivityWithIndex(context.Background(), db, account, rev, d); err != nil {
+		t.Fatalf("WriteActivityWithIndex: %v", err)
+	}
+}
+
+func TestGetSummary_MissingRow_IsZero(t *testing.T) {
+	db, _ := database.New(context.Background(), "", "", true)
+	repo := &Repository{DB: db}
+	svc := &Service{Repo: repo}
+
+	s, err := svc.GetSummary(context.Background(), "a1", "2025-01-01", "2025-01-07")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.NetPL != 0 || s.BuyingPower != 0 {
+		t.Fatalf("expected zero summary, got %+v", s)
+	}
+}
+
+func TestGetSummary_MaterializedRow(t *testing.T) {
+	db, _ := database.New(context.Background(), "", "", true)
+	repo := &Repository{DB: db}
+	svc := &Service{Repo: repo}
+
+	want := models.LedgerSummary{
+		NetPL:        10.5,
+		RealizedPL:   3,
+		UnrealizedPL: 7.5,
+		CashBalance:  1000,
+		AccountValue: 2500,
+		BuyingPower:  900,
+	}
+	if err := WriteMaterializedSummary(context.Background(), db, "a1", "2025-01-01", "2025-01-07", want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.GetSummary(context.Background(), "a1", "2025-01-01", "2025-01-07")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("summary mismatch: %+v vs %+v", got, want)
+	}
+}
+
+func TestListActivity_FilterSortPaginate(t *testing.T) {
+	db, _ := database.New(context.Background(), "", "", true)
+	svc := &Service{Repo: &Repository{DB: db}}
+	account := "acct-1"
+	sym := "AAPL"
+	t1 := time.Date(2025, 1, 10, 12, 0, 0, 0, time.UTC)
+	t2 := time.Date(2025, 1, 11, 12, 0, 0, 0, time.UTC)
+	t3 := time.Date(2025, 1, 12, 12, 0, 0, 0, time.UTC)
+
+	seedActivity(t, db, account, t1, "id-1", "TRADE", "FILLED", &sym)
+	seedActivity(t, db, account, t2, "id-2", "DEPOSIT", "COMPLETED", nil)
+	seedActivity(t, db, account, t3, "id-3", "TRADE", "PENDING", &sym)
+
+	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2025, 1, 31, 23, 59, 59, 999999999, time.UTC)
+
+	page, err := svc.ListActivity(context.Background(), ListActivityQuery{
+		AccountID: account,
+		Start:     start,
+		End:       end,
+		Type:      "TRADE",
+		Status:    "",
+		Symbol:    "aapl",
+		Page:      1,
+		PageSize:  10,
+		Sort:      SortTimestampAsc,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.TotalItems != 2 {
+		t.Fatalf("TotalItems=%d want 2", page.TotalItems)
+	}
+	if len(page.Items) != 2 || page.Items[0].ID != "id-1" || page.Items[1].ID != "id-3" {
+		t.Fatalf("asc order wrong: %#v", page.Items)
+	}
+
+	page2, err := svc.ListActivity(context.Background(), ListActivityQuery{
+		AccountID: account,
+		Start:     start,
+		End:       end,
+		Page:      1,
+		PageSize:  1,
+		Sort:      SortTimestampDesc,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page2.TotalItems != 3 || page2.TotalPages != 3 || len(page2.Items) != 1 {
+		t.Fatalf("pagination broken: %+v", page2)
+	}
+}
+
+func TestGetActivityDetail_IndexHop(t *testing.T) {
+	db, _ := database.New(context.Background(), "", "", true)
+	svc := &Service{Repo: &Repository{DB: db}}
+	account := "acct-2"
+	ts := time.Date(2025, 2, 1, 15, 0, 0, 0, time.UTC)
+	qty := 10.0
+	price := 55.5
+	ot := "LIMIT"
+	d := models.ActivityDetail{
+		ActivityItem: models.ActivityItem{
+			ID:        "detail-1",
+			Timestamp: ts.UTC().Format(time.RFC3339),
+			Type:      "TRADE",
+			Status:    "FILLED",
+			Quantity:  &qty,
+			Price:     &price,
+			Fee:       0,
+		},
+		FilledQuantity: &qty,
+		AvgFillPrice:   &price,
+		OrderType:      &ot,
+	}
+	rev := database.ReverseTimestamp(ts.UnixMicro())
+	if err := WriteActivityWithIndex(context.Background(), db, account, rev, d); err != nil {
+		t.Fatal(err)
+	}
+
+	got, ok, err := svc.GetActivityDetail(context.Background(), "detail-1")
+	if err != nil || !ok {
+		t.Fatalf("GetActivityDetail: ok=%v err=%v", ok, err)
+	}
+	if got.ID != "detail-1" || got.OrderType == nil || *got.OrderType != "LIMIT" {
+		t.Fatalf("detail mismatch: %+v", got)
+	}
+}
+
+func TestGetActivityDetail_NotFound(t *testing.T) {
+	db, _ := database.New(context.Background(), "", "", true)
+	svc := &Service{Repo: &Repository{DB: db}}
+	_, ok, err := svc.GetActivityDetail(context.Background(), "missing")
+	if err != nil || ok {
+		t.Fatalf("expected not found, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestGetActivityDetail_OrphanIndex(t *testing.T) {
+	db, _ := database.New(context.Background(), "", "", true)
+	svc := &Service{Repo: &Repository{DB: db}}
+	ctx := context.Background()
+	fakePK := "L#0000#z#00000000000000008888#x"
+	if err := db.WriteRowRaw(ctx, database.TableLedger, ActivityIndexRowKey("orph"), map[string][]byte{
+		ColPK: database.EncodeString(fakePK),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, ok, err := svc.GetActivityDetail(ctx, "orph")
+	if err != nil || ok {
+		t.Fatalf("expected not found when primary row missing, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestListActivity_ExcludesOutsideDateWindow(t *testing.T) {
+	db, _ := database.New(context.Background(), "", "", true)
+	svc := &Service{Repo: &Repository{DB: db}}
+	account := "win"
+	in := time.Date(2025, 1, 15, 12, 0, 0, 0, time.UTC)
+	out := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
+	seedActivity(t, db, account, in, "inside", "T", "S", nil)
+	seedActivity(t, db, account, out, "outside", "T", "S", nil)
+	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2025, 1, 31, 23, 59, 59, 999999999, time.UTC)
+	page, err := svc.ListActivity(context.Background(), ListActivityQuery{
+		AccountID: account, Start: start, End: end, Page: 1, PageSize: 10, Sort: SortTimestampAsc,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.TotalItems != 1 || len(page.Items) != 1 || page.Items[0].ID != "inside" {
+		t.Fatalf("got %+v", page.Items)
+	}
+}
+
+func TestListActivity_StatusFilter(t *testing.T) {
+	db, _ := database.New(context.Background(), "", "", true)
+	svc := &Service{Repo: &Repository{DB: db}}
+	account := "sf"
+	ts := time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC)
+	seedActivity(t, db, account, ts, "a", "T", "OPEN", nil)
+	seedActivity(t, db, account, ts, "b", "T", "DONE", nil)
+	start := time.Date(2025, 2, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2025, 2, 28, 23, 59, 59, 999999999, time.UTC)
+	page, err := svc.ListActivity(context.Background(), ListActivityQuery{
+		AccountID: account, Start: start, End: end, Status: "done", Page: 1, PageSize: 10, Sort: SortTimestampAsc,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.TotalItems != 1 || page.Items[0].ID != "b" {
+		t.Fatalf("got %+v", page.Items)
+	}
+}

@@ -3,7 +3,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 # =============================================================================
@@ -294,3 +294,62 @@ class TransactionList(BaseModel):
     account_id: str
     transactions: list[TransactionRead]
     total: int
+
+
+# =============================================================================
+# Ledger API
+# =============================================================================
+
+
+class LedgerSummary(BaseModel):
+    """P&amp;L and balances for a date range."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    net_pl: float = Field(alias="netPL")
+    realized_pl: float = Field(alias="realizedPL")
+    unrealized_pl: float = Field(alias="unrealizedPL")
+    cash_balance: float = Field(alias="cashBalance")
+    account_value: float = Field(alias="accountValue")
+    buying_power: float = Field(alias="buyingPower")
+
+
+class ActivityItem(BaseModel):
+    """One line on the activity feed."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    timestamp: str = Field(..., description="Event time (RFC3339).")
+    type: str
+    subtype: str | None = None
+    symbol: str | None = None
+    quantity: float | None = None
+    price: float | None = None
+    amount: float | None = None
+    fee: float
+    status: str
+    notes: str | None = None
+    order_id: str | None = Field(None, alias="orderId")
+    transfer_id: str | None = Field(None, alias="transferId")
+
+
+class ActivityDetail(ActivityItem):
+    """Activity including order execution fields."""
+
+    filled_quantity: float | None = Field(None, alias="filledQuantity")
+    avg_fill_price: float | None = Field(None, alias="avgFillPrice")
+    order_type: str | None = Field(None, alias="orderType")
+    failure_reason: str | None = Field(None, alias="failureReason")
+
+
+class ActivityPage(BaseModel):
+    """Paginated activity list."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    items: list[ActivityItem]
+    page: int
+    page_size: int = Field(alias="pageSize")
+    total_items: int = Field(alias="totalItems")
+    total_pages: int = Field(alias="totalPages")

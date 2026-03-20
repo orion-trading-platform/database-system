@@ -1,0 +1,227 @@
+"""Tests for /api/ledger."""
+
+from datetime import UTC, datetime
+
+from database import bigtable as bt
+from database.bigtable import reverse_timestamp
+from routers import ledger as ledger_r
+
+
+def _write_summary(account_id: str, start: str, end: str, **kwargs) -> None:
+    defaults = {
+        "net_pl": 0.0,
+        "realized_pl": 0.0,
+        "unrealized_pl": 0.0,
+        "cash_balance": 0.0,
+        "account_value": 0.0,
+        "buying_power": 0.0,
+    }
+    defaults.update(kwargs)
+    key = ledger_r._summary_key(account_id, start, end)
+    bt.write_row(bt.TABLE_LEDGER, key, defaults)
+
+
+def _write_activity(account_id: str, activity_id: str, ts_iso: str, **cols) -> None:
+    t = datetime.fromisoformat(ts_iso.replace("Z", "+00:00"))
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=UTC)
+    ts_us = int(t.timestamp() * 1_000_000)
+    rev = reverse_timestamp(ts_us)
+    pk = ledger_r._activity_row_key(account_id, rev, activity_id)
+    row = {
+        ledger_r.COL_TS: ts_iso,
+        ledger_r.COL_LEDGER_TYPE: cols.get("type", "TRADE"),
+        ledger_r.COL_FEE: cols.get("fee", 0.0),
+        ledger_r.COL_STATUS: cols.get("status", "FILLED"),
+    }
+    if "subtype" in cols:
+        row[ledger_r.COL_SUBTYPE] = cols["subtype"]
+    if "symbol" in cols:
+        row[ledger_r.COL_SYMBOL] = cols["symbol"]
+    if "quantity" in cols:
+        row[ledger_r.COL_QUANTITY] = cols["quantity"]
+    if "price" in cols:
+        row[ledger_r.COL_PRICE] = cols["price"]
+    if "order_type" in cols:
+        row[ledger_r.COL_ORDER_TYPE] = cols["order_type"]
+    bt.write_row(bt.TABLE_LEDGER, pk, row)
+    bt.write_row(
+        bt.TABLE_LEDGER,
+        ledger_r._index_key(activity_id),
+        {ledger_r.COL_PK: pk.decode("utf-8")},
+    )
+
+
+class TestLedgerSummary:
+    def test_summary_zeros_when_missing(self, client):
+        r = client.get(
+            "/api/ledger/summary",
+            params={
+                "account_id": "nope",
+                "startDate": "2025-01-01",
+                "endDate": "2025-01-02",
+            },
+        )
+        assert r.status_code == 200
+        d = r.json()
+        assert d["netPL"] == 0.0
+        assert d["buyingPower"] == 0.0
+
+    def test_summary_materialized_row(self, client):
+        _write_summary(
+            "acc1",
+            "2025-01-01",
+            "2025-01-07",
+            net_pl=42.5,
+            cash_balance=100.0,
+        )
+        r = client.get(
+            "/api/ledger/summary",
+            params={
+                "account_id": "acc1",
+                "startDate": "2025-01-01",
+                "endDate": "2025-01-07",
+            },
+        )
+        assert r.status_code == 200
+        d = r.json()
+        assert d["netPL"] == 42.5
+        assert d["cashBalance"] == 100.0
+
+
+class TestLedgerActivity:
+    def test_list_filter_sort_page(self, client):
+        _write_activity(
+            "a1",
+            "x1",
+            "2025-01-10T12:00:00Z",
+            type="TRADE",
+            status="FILLED",
+            symbol="AAPL",
+            fee=1.0,
+        )
+        _write_activity(
+            "a1",
+            "x2",
+            "2025-01-11T12:00:00Z",
+            type="DEPOSIT",
+            status="COMPLETED",
+            fee=0.0,
+        )
+        r = client.get(
+            "/api/ledger/activity",
+            params={
+                "account_id": "a1",
+                "startDate": "2025-01-01",
+                "endDate": "2025-01-31",
+                "type": "TRADE",
+                "symbol": "aapl",
+                "sort": "timestamp_asc",
+                "page": 1,
+                "pageSize": 10,
+            },
+        )
+        assert r.status_code == 200
+        d = r.json()
+        assert d["totalItems"] == 1
+        assert len(d["items"]) == 1
+        assert d["items"][0]["id"] == "x1"
+
+    def test_invalid_sort(self, client):
+        r = client.get(
+            "/api/ledger/activity",
+            params={
+                "account_id": "a1",
+                "startDate": "2025-01-01",
+                "endDate": "2025-01-31",
+                "sort": "nope",
+            },
+        )
+        assert r.status_code == 400
+
+    def test_detail_by_id(self, client):
+        _write_activity(
+            "a2",
+            "act-9",
+            "2025-02-01T15:00:00Z",
+            type="TRADE",
+            status="FILLED",
+            fee=0.5,
+            order_type="LIMIT",
+        )
+        r = client.get("/api/ledger/activity/act-9")
+        assert r.status_code == 200
+        d = r.json()
+        assert d["id"] == "act-9"
+        assert d["orderType"] == "LIMIT"
+        assert d["fee"] == 0.5
+
+    def test_detail_not_found(self, client):
+        r = client.get("/api/ledger/activity/missing-id")
+        assert r.status_code == 404
+
+    def test_summary_invalid_date(self, client):
+        r = client.get(
+            "/api/ledger/summary",
+            params={
+                "account_id": "a",
+                "startDate": "not-a-date",
+                "endDate": "2025-01-02",
+            },
+        )
+        assert r.status_code == 400
+
+    def test_activity_invalid_end_date(self, client):
+        r = client.get(
+            "/api/ledger/activity",
+            params={
+                "account_id": "a",
+                "startDate": "2025-01-01",
+                "endDate": "invalid",
+            },
+        )
+        assert r.status_code == 400
+
+    def test_detail_orphan_index_returns_404(self, client):
+        fake_pk = "L#0000#acc#00000000000000009999#ghost"
+        bt.write_row(
+            bt.TABLE_LEDGER,
+            ledger_r._index_key("orphan"),
+            {ledger_r.COL_PK: fake_pk},
+        )
+        r = client.get("/api/ledger/activity/orphan")
+        assert r.status_code == 404
+
+    def test_activity_default_sort_newest_first(self, client):
+        _write_activity("srt", "older", "2025-01-01T12:00:00Z", type="X", status="S", fee=0.0)
+        _write_activity("srt", "newer", "2025-01-10T12:00:00Z", type="X", status="S", fee=0.0)
+        r = client.get(
+            "/api/ledger/activity",
+            params={
+                "account_id": "srt",
+                "startDate": "2025-01-01",
+                "endDate": "2025-01-31",
+            },
+        )
+        assert r.status_code == 200
+        items = r.json()["items"]
+        assert len(items) == 2
+        assert items[0]["id"] == "newer"
+        assert items[1]["id"] == "older"
+
+    def test_activity_page_beyond_last(self, client):
+        _write_activity("pg", "only", "2025-01-05T12:00:00Z", type="T", status="S", fee=0.0)
+        r = client.get(
+            "/api/ledger/activity",
+            params={
+                "account_id": "pg",
+                "startDate": "2025-01-01",
+                "endDate": "2025-01-31",
+                "page": 99,
+                "pageSize": 10,
+            },
+        )
+        assert r.status_code == 200
+        d = r.json()
+        assert d["totalItems"] == 1
+        assert d["items"] == []

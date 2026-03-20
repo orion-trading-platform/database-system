@@ -34,6 +34,7 @@ TABLE_ACCOUNTS = "Accounts"
 TABLE_TICKERS = "Tickers"
 TABLE_WATCHLISTS = "Watchlists"
 TABLE_SNAPSHOTS = "Snapshots"
+TABLE_LEDGER = "Ledger"
 
 # Column family (used internally for Bigtable writes)
 _COLUMN_FAMILY = "cf_data"

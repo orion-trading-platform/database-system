@@ -185,6 +185,55 @@ type TransactionList struct {
 }
 
 // ===========================================================================
+// Ledger API (JSON keys match client contracts)
+// ===========================================================================
+
+// LedgerSummary is P&L and cash metrics for a date range.
+type LedgerSummary struct {
+	NetPL        float64 `json:"netPL"`
+	RealizedPL   float64 `json:"realizedPL"`
+	UnrealizedPL float64 `json:"unrealizedPL"`
+	CashBalance  float64 `json:"cashBalance"`
+	AccountValue float64 `json:"accountValue"`
+	BuyingPower  float64 `json:"buyingPower"`
+}
+
+// ActivityItem is one entry on the activity feed.
+type ActivityItem struct {
+	ID         string   `json:"id"`
+	Timestamp  string   `json:"timestamp"`
+	Type       string   `json:"type"`
+	Subtype    *string  `json:"subtype"`
+	Symbol     *string  `json:"symbol"`
+	Quantity   *float64 `json:"quantity"`
+	Price      *float64 `json:"price"`
+	Amount     *float64 `json:"amount"`
+	Fee        float64  `json:"fee"`
+	Status     string   `json:"status"`
+	Notes      *string  `json:"notes"`
+	OrderID    *string  `json:"orderId"`
+	TransferID *string  `json:"transferId"`
+}
+
+// ActivityDetail adds execution fields for a single activity.
+type ActivityDetail struct {
+	ActivityItem
+	FilledQuantity *float64 `json:"filledQuantity"`
+	AvgFillPrice   *float64 `json:"avgFillPrice"`
+	OrderType      *string  `json:"orderType"`
+	FailureReason  *string  `json:"failureReason"`
+}
+
+// ActivityPage is a page of activity with pagination metadata.
+type ActivityPage struct {
+	Items      []ActivityItem `json:"items"`
+	Page       int            `json:"page"`
+	PageSize   int            `json:"pageSize"`
+	TotalItems int            `json:"totalItems"`
+	TotalPages int            `json:"totalPages"`
+}
+
+// ===========================================================================
 // Generic Error
 // ===========================================================================
 

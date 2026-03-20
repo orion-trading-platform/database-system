@@ -1,0 +1,130 @@
+package handlers
+
+import (
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"trading-platform-api-go/ledger"
+)
+
+// LedgerHandler serves the account ledger HTTP API.
+type LedgerHandler struct {
+	Svc *ledger.Service
+}
+
+const dateLayout = "2006-01-02"
+
+func parseDateRangeUTC(startStr, endStr string) (start, end time.Time, normStart, normEnd string, errMsg string) {
+	if startStr == "" || endStr == "" {
+		return time.Time{}, time.Time{}, "", "", "startDate and endDate are required (YYYY-MM-DD)"
+	}
+	s, err := time.Parse(dateLayout, startStr)
+	if err != nil {
+		return time.Time{}, time.Time{}, "", "", "invalid startDate (use YYYY-MM-DD)"
+	}
+	e, err := time.Parse(dateLayout, endStr)
+	if err != nil {
+		return time.Time{}, time.Time{}, "", "", "invalid endDate (use YYYY-MM-DD)"
+	}
+	if e.Before(s) {
+		return time.Time{}, time.Time{}, "", "", "endDate must be on or after startDate"
+	}
+	start = time.Date(s.Year(), s.Month(), s.Day(), 0, 0, 0, 0, time.UTC)
+	end = time.Date(e.Year(), e.Month(), e.Day(), 23, 59, 59, 999999999, time.UTC)
+	return start, end, s.Format(dateLayout), e.Format(dateLayout), ""
+}
+
+// GetSummary returns P&L and balance metrics for a date range.
+func (h *LedgerHandler) GetSummary(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	accountID := q.Get("account_id")
+	if accountID == "" {
+		writeError(w, http.StatusBadRequest, "account_id query parameter is required (Bigtable tenant scope)")
+		return
+	}
+	_, _, ns, ne, errMsg := parseDateRangeUTC(q.Get("startDate"), q.Get("endDate"))
+	if errMsg != "" {
+		writeError(w, http.StatusBadRequest, errMsg)
+		return
+	}
+
+	summary, err := h.Svc.GetSummary(r.Context(), accountID, ns, ne)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, summary)
+}
+
+// GetActivity returns a filtered, sorted page of ledger activity.
+func (h *LedgerHandler) GetActivity(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	accountID := q.Get("account_id")
+	if accountID == "" {
+		writeError(w, http.StatusBadRequest, "account_id query parameter is required (Bigtable tenant scope)")
+		return
+	}
+	start, end, _, _, errMsg := parseDateRangeUTC(q.Get("startDate"), q.Get("endDate"))
+	if errMsg != "" {
+		writeError(w, http.StatusBadRequest, errMsg)
+		return
+	}
+
+	page := 1
+	if v, err := strconv.Atoi(q.Get("page")); err == nil && v > 0 {
+		page = v
+	}
+	pageSize := 20
+	if v, err := strconv.Atoi(q.Get("pageSize")); err == nil && v > 0 {
+		pageSize = v
+	}
+	if pageSize > 100 {
+		writeError(w, http.StatusBadRequest, "pageSize must be at most 100")
+		return
+	}
+
+	sortParam := q.Get("sort")
+	if sortParam != "" && sortParam != ledger.SortTimestampAsc && sortParam != ledger.SortTimestampDesc {
+		writeError(w, http.StatusBadRequest, "sort must be timestamp_asc or timestamp_desc")
+		return
+	}
+
+	pageData, err := h.Svc.ListActivity(r.Context(), ledger.ListActivityQuery{
+		AccountID: accountID,
+		Start:     start,
+		End:       end,
+		Type:      q.Get("type"),
+		Status:    q.Get("status"),
+		Symbol:    q.Get("symbol"),
+		Page:      page,
+		PageSize:  pageSize,
+		Sort:      sortParam,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, pageData)
+}
+
+// GetActivityByID returns one activity including execution details.
+func (h *LedgerHandler) GetActivityByID(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "missing activity id")
+		return
+	}
+	detail, ok, err := h.Svc.GetActivityDetail(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "activity not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}

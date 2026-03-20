@@ -11,6 +11,7 @@ from database import bigtable as bt
 from routers import (
     accounts,
     holdings,
+    ledger,
     market_data,
     orders,
     snapshots,
@@ -53,6 +54,11 @@ A high-performance trading platform API built with:
 - `/orders` - Order placement and matching engine polling
 - `/holdings` - Portfolio holdings management
 - `/transactions` - Immutable transaction ledger
+
+### Ledger
+- `/api/ledger/summary` - P&amp;L and balances for a date range
+- `/api/ledger/activity` - Filtered, sorted, paginated activity
+- `/api/ledger/activity/{id}` - Single activity with execution details
     """,
     lifespan=lifespan,
     docs_url=None,  # Disable default Swagger UI
@@ -77,6 +83,7 @@ app.include_router(market_data.router)
 app.include_router(orders.router)
 app.include_router(holdings.router)
 app.include_router(transactions.router)
+app.include_router(ledger.router)
 
 
 @app.get("/", include_in_schema=False)

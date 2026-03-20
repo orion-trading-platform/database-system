@@ -1,7 +1,5 @@
 """Integration tests that test complete user flows."""
 
-import pytest
-
 
 class TestTradingFlow:
     """Integration tests for complete trading workflows."""
@@ -15,16 +13,10 @@ class TestTradingFlow:
         assert user_response.status_code == 201
         user_id = user_response.json()["user_id"]
 
-        # 2. Create an account for the user (simulate account creation)
-        from models.sql_models import Account
-
-        # This would normally be done via an internal service
-        # For test, we directly use the fixture's db session
-
-        # 3. Add ticker to watchlist
+        # 2. Add ticker to watchlist
         watchlist_response = client.post(
             f"/watchlists/{user_id}",
-            json={"ticker": sample_ticker_data.ticker_symbol},
+            json={"ticker": sample_ticker_data["ticker_symbol"]},
         )
         assert watchlist_response.status_code == 201
 
@@ -143,27 +135,24 @@ class TestTradingFlow:
 class TestSearchAndFilter:
     """Integration tests for search and filter functionality."""
 
-    def test_ticker_search(self, client, test_db):
-        """Test searching and filtering tickers."""
-        from models.sql_models import Ticker
+    def test_ticker_search(self, client):
+        """Test searching and filtering tickers (Bigtable-backed)."""
+        from database import bigtable as bt
 
-        # Create multiple tickers
-        tickers = [
-            Ticker(
-                ticker_symbol="AAPL", company_name="Apple Inc.", sector="Technology"
-            ),
-            Ticker(
-                ticker_symbol="GOOGL", company_name="Alphabet Inc.", sector="Technology"
-            ),
-            Ticker(
-                ticker_symbol="JPM",
-                company_name="JPMorgan Chase",
-                sector="Financial",
-            ),
-        ]
-        for t in tickers:
-            test_db.add(t)
-        test_db.commit()
+        def seed(sym: str, company: str, sector: str) -> None:
+            bt.write_row(
+                bt.TABLE_TICKERS,
+                f"ticker#{sym}".encode(),
+                {
+                    "company_name": company,
+                    "sector": sector,
+                    "is_active": "True",
+                },
+            )
+
+        seed("AAPL", "Apple Inc.", "Technology")
+        seed("GOOGL", "Alphabet Inc.", "Technology")
+        seed("JPM", "JPMorgan Chase", "Financial")
 
         # Search by name
         response = client.get("/tickers?search=Apple")
