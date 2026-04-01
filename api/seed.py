@@ -10,7 +10,7 @@ Options:
 import argparse
 import hashlib
 import random
-import time
+from datetime import UTC, datetime, timedelta
 
 from faker import Faker
 
@@ -22,6 +22,9 @@ random.seed(42)
 
 # Stock sectors for realistic tickers
 SECTORS = ["Technology", "Financial", "Healthcare", "Consumer", "Energy", "Industrial"]
+
+# Reference time for deterministic timestamps (March 31, 2026)
+REF_TIME = datetime(2026, 3, 31, 12, 0, 0, tzinfo=UTC)
 
 
 def generate_ticker_symbol() -> str:
@@ -35,6 +38,97 @@ def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode()).hexdigest()
 
 
+def _salt_prefix(account_id: str) -> str:
+    """Replicate salt logic from ledger router."""
+    return hashlib.sha256(account_id.encode("utf-8")).hexdigest()[:4]
+
+
+def seed_ledger(account_ids: list[int], active_symbols: list[str]):
+    """Seed the Ledger table with deterministic data."""
+    print("Seeding Ledger database...")
+
+    # Constants for column names (matching routers/ledger.py)
+    COL_TS = "ts_iso"
+    COL_LEDGER_TYPE = "ledger_type"
+    COL_SUBTYPE = "subtype"
+    COL_SYMBOL = "symbol"
+    COL_QUANTITY = "quantity"
+    COL_PRICE = "price"
+    COL_AMOUNT = "amount"
+    COL_FEE = "fee"
+    COL_STATUS = "status"
+    COL_NOTES = "notes"
+    COL_NET_PL = "net_pl"
+    COL_REALIZED = "realized_pl"
+    COL_UNREALIZED = "unrealized_pl"
+    COL_CASH = "cash_balance"
+    COL_ACCT_VAL = "account_value"
+    COL_BUYING = "buying_power"
+
+    activity_count = 0
+    summary_count = 0
+
+    for account_id in account_ids:
+        acc_str = str(account_id)
+        salt = _salt_prefix(acc_str)
+
+        # Generate 5 activities per account over the last 5 days
+        for i in range(5):
+            ts = REF_TIME - timedelta(days=i, hours=random.randint(0, 23))
+            ts_us = int(ts.timestamp() * 1_000_000)
+            rev_ts = bt.MAX_TIMESTAMP - ts_us
+            activity_id = f"act_{account_id}_{i}"
+
+            row_key = f"L#{salt}#{acc_str}#{rev_ts:020d}#{activity_id}".encode("utf-8")
+            symbol = random.choice(active_symbols)
+            qty = float(random.randint(1, 50))
+            price = round(random.uniform(50, 500), 2)
+            amount = round(qty * price, 2)
+
+            bt.write_row(
+                bt.TABLE_LEDGER,
+                row_key,
+                {
+                    COL_TS: ts.isoformat(),
+                    COL_LEDGER_TYPE: "TRADE",
+                    COL_SUBTYPE: "BUY",
+                    COL_SYMBOL: symbol,
+                    COL_QUANTITY: qty,
+                    COL_PRICE: price,
+                    COL_AMOUNT: amount,
+                    COL_FEE: 1.0,
+                    COL_STATUS: "COMPLETED",
+                    COL_NOTES: f"Seeded trade for {symbol}",
+                },
+            )
+
+            index_key = f"I#{activity_id}".encode("utf-8")
+            bt.write_row(bt.TABLE_LEDGER, index_key, {"pk": row_key.decode("utf-8")})
+            activity_count += 1
+
+        # Current month summary: March 2026
+        start_date = "2026-03-01"
+        end_date = "2026-03-31"
+        summary_key = f"S#{salt}#{acc_str}#{start_date}#{end_date}".encode("utf-8")
+
+        bt.write_row(
+            bt.TABLE_LEDGER,
+            summary_key,
+            {
+                COL_NET_PL: round(random.uniform(-1000, 5000), 2),
+                COL_REALIZED: round(random.uniform(0, 3000), 2),
+                COL_UNREALIZED: round(random.uniform(-500, 2000), 2),
+                COL_CASH: round(random.uniform(1000, 100000), 2),
+                COL_ACCT_VAL: round(random.uniform(10000, 200000), 2),
+                COL_BUYING: round(random.uniform(5000, 50000), 2),
+            },
+        )
+        summary_count += 1
+
+    print(f"  Created {activity_count} ledger activities and index entries")
+    print(f"  Created {summary_count} ledger summary entries")
+
+
 def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = False):
     """Seed all Bigtable tables with Faker-generated data."""
     if clear:
@@ -45,10 +139,10 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
 
     # --- Users ---
     user_ids = []
-    for _ in range(num_users):
+    for i in range(num_users):
         email = fake.unique.email()
-        user_id = int(time.time() * 1_000_000)
-        time.sleep(0.001)  # ensure unique microsecond timestamps
+        # Deterministic user_id based on fixed reference and index
+        user_id = 1000000000 + i
 
         user_key = bt.create_row_key("user", user_id)
         bt.write_row(
@@ -56,8 +150,8 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
             user_key,
             {
                 "email": email,
-                "password_hash": hash_password(fake.password()),
-                "created_at": user_id,
+                "password_hash": hash_password("password123"), 
+                "created_at": int(REF_TIME.timestamp() * 1_000_000),
             },
         )
         email_key = f"user_email#{email}".encode()
@@ -67,9 +161,9 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
 
     # --- Accounts ---
     account_ids = []
-    for user_id in user_ids:
-        account_id = int(time.time() * 1_000_000)
-        time.sleep(0.001)
+    for i, user_id in enumerate(user_ids):
+        # Deterministic account_id
+        account_id = 2000000000 + i
         account_key = bt.create_row_key("account", account_id)
         bt.write_row(
             bt.TABLE_ACCOUNTS,
@@ -114,8 +208,8 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
         watched = random.sample(ticker_symbols, num_watched)
         for symbol, _ in watched:
             wl_key = f"watchlist#{user_id:020d}#{symbol}".encode()
-            item_id = int(time.time() * 1_000_000)
-            time.sleep(0.0001)
+            # Deterministic item_id
+            item_id = 3000000000 + watchlist_count
             bt.write_row(bt.TABLE_WATCHLISTS, wl_key, {"id": item_id})
             watchlist_count += 1
     print(f"  Created {watchlist_count} watchlist entries")
@@ -123,8 +217,8 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
     # --- Market Snapshots ---
     active_symbols = [s for s, a in ticker_symbols if a]
     snapshot_count = 0
+    ref_ts_us = int(REF_TIME.timestamp() * 1_000_000)
     for symbol in active_symbols:
-        now_us = time.time() * 1_000_000
         snapshot_key = f"snapshot#{symbol}".encode()
         bt.write_row(
             bt.TABLE_SNAPSHOTS,
@@ -132,7 +226,7 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
             {
                 "price": round(random.uniform(10, 500), 2),
                 "daily_change_pct": round(random.uniform(-10, 10), 2),
-                "last_updated": now_us,
+                "last_updated": ref_ts_us,
             },
         )
         snapshot_count += 1
@@ -142,16 +236,18 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
     tick_count = 0
     for symbol in active_symbols:
         base_price = random.uniform(50, 400)
-        for _ in range(random.randint(5, 15)):
+        for i in range(10):
             price = base_price + random.uniform(-5, 5)
-            row_key = bt.create_row_key(symbol, bt.reverse_timestamp())
+            # Use fixed intervals for deterministic row keys
+            tick_ts = ref_ts_us - (i * 60 * 1_000_000)
+            row_key = bt.create_row_key(symbol, bt.MAX_TIMESTAMP - tick_ts)
             bt.write_row(
                 bt.TABLE_MARKET_DATA,
                 row_key,
                 {
                     "price": price,
                     "volume": random.randint(100, 10000),
-                    "source": random.choice(["NYSE", "NASDAQ", "SEED"]),
+                    "source": "SEED",
                 },
             )
             tick_count += 1
@@ -159,16 +255,15 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
 
     # --- Orders ---
     order_count = 0
-    for _ in range(random.randint(10, 30)):
+    for i in range(20):
         symbol = random.choice(active_symbols) if active_symbols else "AAPL"
-        timestamp = int(time.time() * 1_000_000)
-        time.sleep(0.001)
-        row_key = bt.create_row_key(symbol, "PENDING", timestamp)
+        order_ts = ref_ts_us - (i * 1000 * 1000)
+        row_key = bt.create_row_key(symbol, "PENDING", order_ts)
         bt.write_row(
             bt.TABLE_ORDERS,
             row_key,
             {
-                "u_id": str(random.choice(user_ids)) if user_ids else "unknown",
+                "u_id": str(random.choice(user_ids)),
                 "side": random.choice(["BUY", "SELL"]),
                 "qty": float(random.randint(1, 100)),
                 "limit_price": round(random.uniform(50, 400), 2),
@@ -198,11 +293,10 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
     # --- Transactions ---
     tx_count = 0
     for account_id in account_ids:
-        for _ in range(random.randint(3, 10)):
-            row_key = bt.create_row_key(str(account_id), bt.reverse_timestamp())
-            tx_type = random.choice(
-                ["DEPOSIT", "WITHDRAWAL", "TRADE", "TRADE", "TRADE"]
-            )
+        for i in range(5):
+            tx_ts = ref_ts_us - (i * 3600 * 1_000_000)
+            row_key = bt.create_row_key(str(account_id), bt.MAX_TIMESTAMP - tx_ts)
+            tx_type = random.choice(["DEPOSIT", "WITHDRAWAL", "TRADE"])
             amount = round(random.uniform(-5000, 10000), 2)
             if tx_type == "DEPOSIT":
                 amount = abs(amount)
@@ -214,15 +308,17 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
                 {
                     "type": tx_type,
                     "amount": amount,
-                    "transaction_id": fake.uuid4(),
+                    "transaction_id": f"tx_{account_id}_{i}",
                 },
             )
             tx_count += 1
     print(f"  Created {tx_count} transactions")
 
+    seed_ledger(account_ids, [s for s, _ in ticker_symbols])
+
     print("\nBigtable seeding complete!")
     print(f"\nSample user IDs: {user_ids[:3]}")
-    print(f"Sample tickers: {[s for s, _ in ticker_symbols[:5]]}")
+    print(f"Sample account IDs: {account_ids[:3]}")
 
 
 def main():
@@ -234,7 +330,7 @@ def main():
     args = parser.parse_args()
 
     print("=" * 50)
-    print("Seeding Bigtable with Faker test data...")
+    print("Seeding Bigtable with Faker test data (Deterministic)...")
     print(f"  Users: {args.users}, Tickers: {args.tickers}")
     print("=" * 50)
 

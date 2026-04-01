@@ -27,6 +27,12 @@ async def lifespan(app: FastAPI):
     """Application lifespan handler for startup and shutdown."""
     if settings.use_local_db:
         print("In-memory Bigtable mock ready")
+        # Auto-seed if the database is empty
+        if not bt._local_storage:
+            print("Database empty, auto-seeding with test data...")
+            from seed import seed_bigtable
+
+            seed_bigtable(num_users=10, num_tickers=20)
     else:
         print("Bigtable initialized")
     yield
