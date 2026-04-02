@@ -30,6 +30,9 @@ pwd_context = CryptContext(
     # argon2__parallelism=8,
 )
 
+# Dummy hash for timing-safe login (pre-computed Argon2 hash of 'dummy_password')
+DUMMY_HASH = "$argon2id$v=19$m=65536,t=3,p=4$E4IQwngv5VxrLeV8j3FOiQ$VpgI2T9s7ljR4ILMfmNZ8j82ycE/8RaA6lG+JkgTzG8"
+
 ACCESS_SECRET = settings.access_secret_key
 REFRESH_SECRET = settings.refresh_secret_key
 ALGORITHM = "HS256"
@@ -165,7 +168,12 @@ class CustomAuthService(AuthService):
 
     def login(self, email: str, password: str) -> TokenPairResult:
         user = self._user_by_email(email)
-        if not user or not pwd_context.verify(password, user.password_hash):
+        # Use dummy hash for timing safety when user doesn't exist
+        hash_to_verify = user.password_hash if user else DUMMY_HASH
+        # Always perform verification to maintain consistent timing
+        password_valid = pwd_context.verify(password, hash_to_verify)
+        
+        if not user or not password_valid:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect email or password")
         return self._issue_tokens(user.user_id)
 

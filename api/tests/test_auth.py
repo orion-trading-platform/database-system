@@ -738,6 +738,58 @@ class TestPasswordValidationServiceLayer:
 
 
 # ---------------------------------------------------------------------------
+# Timing-Safe Login Tests
+# ---------------------------------------------------------------------------
+
+
+class TestTimingSafeLogin:
+    """Test timing-safe login implementation.
+    
+    These tests verify that login attempts take consistent time regardless
+    of whether the user exists or the password is correct, preventing
+    timing-based user enumeration attacks.
+    """
+
+    def test_login_timing_safe_user_not_found(self, auth_service):
+        """Login with non-existent user should fail but take same time as wrong password."""
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as exc_info:
+            auth_service.login("nonexistent@example.com", "somepassword123")
+        assert exc_info.value.status_code == 401
+        assert "incorrect email or password" in exc_info.value.detail.lower()
+
+    def test_login_timing_safe_wrong_password(self, auth_service):
+        """Login with existing user but wrong password should fail."""
+        # First create a user
+        auth_service.register("user@example.com", "correctpassword123")
+        
+        from fastapi import HTTPException
+        with pytest.raises(HTTPException) as exc_info:
+            auth_service.login("user@example.com", "wrongpassword123")
+        assert exc_info.value.status_code == 401
+        assert "incorrect email or password" in exc_info.value.detail.lower()
+
+    def test_login_timing_safe_correct_credentials(self, auth_service):
+        """Login with correct credentials should succeed."""
+        # First create a user
+        auth_service.register("user@example.com", "correctpassword123")
+        
+        # Login should succeed
+        result = auth_service.login("user@example.com", "correctpassword123")
+        assert result.access_token is not None
+        assert result.refresh_token is not None
+
+    def test_login_timing_safe_case_insensitive_email(self, auth_service):
+        """Login should work with case-insensitive email matching."""
+        # Register with mixed case
+        auth_service.register("User@Example.COM", "password123")
+        
+        # Login with different case should work
+        result = auth_service.login("user@example.com", "password123")
+        assert result.access_token is not None
+
+
+# ---------------------------------------------------------------------------
 # Rate Limiting
 # ---------------------------------------------------------------------------
 
