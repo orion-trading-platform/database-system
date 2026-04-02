@@ -1,6 +1,6 @@
 """Configuration settings for the Trading Platform API."""
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -61,6 +61,29 @@ class Settings(BaseSettings):
     # Required for admin operations (list users, update passwords, etc.)
     # The newer "Secret key" does NOT have sufficient admin permissions.
     supabase_service_role_key: str = ""
+
+    @model_validator(mode="after")
+    def validate_secrets(self) -> "Settings":
+        """Ensure JWT secrets are not left at default placeholder values.
+        
+        Prevents accidental deployment with insecure default secrets.
+        Raises ValueError if secrets contain 'CHANGE_ME' placeholder.
+        """
+        if "CHANGE_ME" in self.access_secret_key:
+            raise ValueError(
+                "ACCESS_SECRET_KEY contains placeholder 'CHANGE_ME'. "
+                "Generate a secure 32-byte hex secret:\n"
+                "  python -c \"import secrets; print(secrets.token_hex(32))\"\n"
+                "Then set ACCESS_SECRET_KEY in your .env file."
+            )
+        if "CHANGE_ME" in self.refresh_secret_key:
+            raise ValueError(
+                "REFRESH_SECRET_KEY contains placeholder 'CHANGE_ME'. "
+                "Generate a secure 32-byte hex secret:\n"
+                "  python -c \"import secrets; print(secrets.token_hex(32))\"\n"
+                "Then set REFRESH_SECRET_KEY in your .env file."
+            )
+        return self
 
 
 settings = Settings()
