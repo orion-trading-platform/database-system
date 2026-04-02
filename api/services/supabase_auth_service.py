@@ -91,6 +91,29 @@ def _decode_refresh(token: str) -> dict:
     return payload
 
 
+def _validate_password(password: str) -> None:
+    """
+    Enforce password length constraints.
+    
+    NIST SP 800-63B: Recommends minimum 12 characters for passwords without MFA,
+    or 8 characters with MFA enabled. We enforce 8-char minimum as a reasonable
+    baseline, with the assumption MFA may be added later. Maximum of 128 chars
+    prevents hash DoS attacks.
+    
+    Raises HTTPException (400) if password is invalid.
+    """
+    if not password or len(password) < 8:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Password must be 8-128 characters"
+        )
+    if len(password) > 128:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Password must be 8-128 characters"
+        )
+
+
 def _new_supabase_client() -> Client:
     """Create a fresh Supabase client with the service_role key."""
     return create_client(settings.supabase_url, settings.supabase_service_role_key)
@@ -148,6 +171,7 @@ class SupabaseAuthService(AuthService):
 
     def register(self, email: str, password: str) -> AuthUser:
         email = _norm(email)
+        _validate_password(password)
 
         # Check our DB first for duplicate
         existing = self._db.query(User).filter(User.email == email).first()
@@ -283,6 +307,8 @@ class SupabaseAuthService(AuthService):
         except Exception:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect password")
 
+        _validate_password(new_password)
+
         # Find Supabase user by email for the admin API call
         supa_user = self._find_supa_user_by_email(email)
         if not supa_user:
@@ -325,6 +351,8 @@ class SupabaseAuthService(AuthService):
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST, "Invalid or expired reset token"
             )
+
+        _validate_password(new_password)
 
         # Find the Supabase user by email for the admin API call
         supa_user = self._find_supa_user_by_email(email)

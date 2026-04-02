@@ -104,6 +104,29 @@ def _decode_refresh(token: str) -> dict:
     return payload
 
 
+def _validate_password(password: str) -> None:
+    """
+    Enforce password length constraints.
+    
+    NIST SP 800-63B: Recommends minimum 12 characters for passwords without MFA,
+    or 8 characters with MFA enabled. We enforce 8-char minimum as a reasonable
+    baseline, with the assumption MFA may be added later. Maximum of 128 chars
+    prevents hash DoS attacks.
+    
+    Raises HTTPException (400) if password is invalid.
+    """
+    if not password or len(password) < 8:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Password must be 8-128 characters"
+        )
+    if len(password) > 128:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Password must be 8-128 characters"
+        )
+
+
 class CustomAuthService(AuthService):
     """JWT + Argon2 auth backed by the local SQL database and Redis/in-memory token store."""
 
@@ -130,6 +153,7 @@ class CustomAuthService(AuthService):
 
     def register(self, email: str, password: str) -> AuthUser:
         email = _norm(email)
+        _validate_password(password)
         if self._user_by_email(email):
             raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
 
@@ -209,6 +233,7 @@ class CustomAuthService(AuthService):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
         if not pwd_context.verify(current_password, user.password_hash):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect password")
+        _validate_password(new_password)
         user.password_hash = pwd_context.hash(new_password)
         self._db.commit()
 
@@ -235,6 +260,7 @@ class CustomAuthService(AuthService):
         if not user:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid reset token")
 
+        _validate_password(new_password)
         user.password_hash = pwd_context.hash(new_password)
         self._db.commit()
         # One-time use

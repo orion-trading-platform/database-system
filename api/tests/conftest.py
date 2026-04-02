@@ -100,6 +100,12 @@ def client(test_db, token_store, reset_bigtable):
     app.dependency_overrides.clear()
 
 
+@pytest.fixture(scope="function")
+def auth_service(test_db, token_store):
+    """Direct access to CustomAuthService for service-layer testing."""
+    return CustomAuthService(db=test_db, store=token_store)
+
+
 # ---------------------------------------------------------------------------
 # Shared data fixtures
 # ---------------------------------------------------------------------------
