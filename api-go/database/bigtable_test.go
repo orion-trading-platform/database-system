@@ -15,10 +15,6 @@ func newTestDB(t *testing.T) *DB {
 	return db
 }
 
-// ---------------------------------------------------------------------------
-// Encoding / Decoding
-// ---------------------------------------------------------------------------
-
 func TestEncodeDecodeFloat(t *testing.T) {
 	cases := []float64{0.0, 1.5, -99.99, math.MaxFloat64, math.SmallestNonzeroFloat64}
 	for _, v := range cases {
@@ -60,10 +56,6 @@ func TestEncodeDecodeString(t *testing.T) {
 		}
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Row Key Helpers
-// ---------------------------------------------------------------------------
 
 func TestCreateRowKey_StringParts(t *testing.T) {
 	key := CreateRowKey("user", "email")
@@ -115,10 +107,6 @@ func TestReverseTimestamp_NoArg(t *testing.T) {
 		t.Errorf("ReverseTimestamp() should be between 0 and MaxTimestamp, got %d", rev)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// CRUD operations in local mode.
-// ---------------------------------------------------------------------------
 
 func TestWriteRowRaw(t *testing.T) {
 	db := newTestDB(t)
@@ -226,10 +214,6 @@ func TestDeleteRow_NonExistent(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Prefix Scan
-// ---------------------------------------------------------------------------
-
 func TestPrefixScan(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -292,10 +276,6 @@ func TestPrefixScan_ReturnsPrefixScanRow(t *testing.T) {
 		t.Fatalf("got %+v", rows)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Table Isolation
-// ---------------------------------------------------------------------------
 
 func TestTableIsolation(t *testing.T) {
 	db := newTestDB(t)

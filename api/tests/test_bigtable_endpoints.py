@@ -261,10 +261,67 @@ class TestHoldingsEndpoints:
 
 
 class TestTransactionEndpoints:
-    """Test cases for /transactions endpoints."""
+    def test_transactions_http_contract_post_and_get_shapes(self, client):
+        post = client.post(
+            "/transactions",
+            json={
+                "account_id": "COMPAT",
+                "type": "WITHDRAWAL",
+                "amount": -50.0,
+                "transaction_id": "compat-tx-1",
+            },
+        )
+        assert post.status_code == 201
+        body = post.json()
+        assert set(body.keys()) == {
+            "account_id",
+            "timestamp",
+            "type",
+            "amount",
+            "transaction_id",
+        }
+        assert isinstance(body["timestamp"], int)
+        assert body["account_id"] == "COMPAT"
+        assert body["type"] == "WITHDRAWAL"
+        assert body["amount"] == -50.0
+        assert body["transaction_id"] == "compat-tx-1"
+
+        lst = client.get("/transactions?account_id=COMPAT")
+        assert lst.status_code == 200
+        out = lst.json()
+        assert set(out.keys()) == {"account_id", "transactions", "total"}
+        assert out["account_id"] == "COMPAT"
+        assert isinstance(out["total"], int)
+        assert len(out["transactions"]) == out["total"] == 1
+        item = out["transactions"][0]
+        assert set(item.keys()) == {
+            "account_id",
+            "timestamp",
+            "type",
+            "amount",
+            "transaction_id",
+        }
+        assert item["transaction_id"] == "compat-tx-1"
+
+    def test_transactions_get_limit_query_backward_compatible(self, client):
+        for i in range(5):
+            r = client.post(
+                "/transactions",
+                json={
+                    "account_id": "LIMACC",
+                    "type": "DEPOSIT",
+                    "amount": float(i + 1),
+                    "transaction_id": f"lim-{i}",
+                },
+            )
+            assert r.status_code == 201
+        r = client.get("/transactions?account_id=LIMACC&limit=2")
+        assert r.status_code == 200
+        d = r.json()
+        assert d["total"] == 2
+        assert len(d["transactions"]) == 2
 
     def test_create_transaction(self, client):
-        """Test recording a transaction."""
         response = client.post(
             "/transactions",
             json={
@@ -282,7 +339,6 @@ class TestTransactionEndpoints:
         assert data["amount"] == 1000.00
 
     def test_create_transaction_invalid_type(self, client):
-        """Test transaction with invalid type returns 422."""
         response = client.post(
             "/transactions",
             json={
@@ -295,9 +351,19 @@ class TestTransactionEndpoints:
 
         assert response.status_code == 422
 
+    def test_get_transactions_missing_account_id_422(self, client):
+        r = client.get("/transactions")
+        assert r.status_code == 422
+
+    def test_get_transactions_invalid_limit_422(self, client):
+        r = client.get("/transactions?account_id=x&limit=not-a-number")
+        assert r.status_code == 422
+        r2 = client.get("/transactions?account_id=x&limit=0")
+        assert r2.status_code == 422
+        r3 = client.get("/transactions?account_id=x&limit=5000")
+        assert r3.status_code == 422
+
     def test_get_transactions(self, client):
-        """Test getting transaction history."""
-        # Create some transactions
         for i in range(3):
             client.post(
                 "/transactions",
@@ -315,3 +381,36 @@ class TestTransactionEndpoints:
         data = response.json()
         assert data["account_id"] == "ACC123"
         assert len(data["transactions"]) == 3
+
+    def test_post_transactions_unified_with_ledger(self, client):
+        from datetime import date
+
+        today = date.today().isoformat()
+        tx_id = "unified-tx-001"
+        c = client.post(
+            "/transactions",
+            json={
+                "account_id": "UNIFY1",
+                "type": "DEPOSIT",
+                "amount": 25.0,
+                "transaction_id": tx_id,
+            },
+        )
+        assert c.status_code == 201
+
+        act = client.get(
+            "/api/ledger/activity",
+            params={
+                "account_id": "UNIFY1",
+                "startDate": today,
+                "endDate": today,
+            },
+        )
+        assert act.status_code == 200
+        ids = [x["id"] for x in act.json()["items"]]
+        assert tx_id in ids
+
+        detail = client.get(f"/api/ledger/activity/{tx_id}")
+        assert detail.status_code == 200
+        assert detail.json()["id"] == tx_id
+        assert detail.json()["type"] == "DEPOSIT"

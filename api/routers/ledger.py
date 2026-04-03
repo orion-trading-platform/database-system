@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import math
 from datetime import UTC, datetime
 
@@ -16,62 +15,38 @@ from database.bigtable import (
     prefix_scan,
     read_row,
 )
+from ledger_shared import (
+    COL_ACCT_VAL,
+    COL_AMOUNT,
+    COL_AVG_FILL,
+    COL_BUYING,
+    COL_CASH,
+    COL_FAILURE,
+    COL_FEE,
+    COL_FILLED_QTY,
+    COL_LEDGER_TYPE,
+    COL_NET_PL,
+    COL_NOTES,
+    COL_ORDER_ID,
+    COL_ORDER_TYPE,
+    COL_PK,
+    COL_PRICE,
+    COL_QUANTITY,
+    COL_REALIZED,
+    COL_STATUS,
+    COL_SUBTYPE,
+    COL_SYMBOL,
+    COL_TRANSFER_ID,
+    COL_TS,
+    COL_UNREALIZED,
+    MAX_ACTIVITY_SCAN_ROWS,
+    activity_prefix as _activity_prefix,
+    index_key as _index_key,
+    summary_key as _summary_key,
+)
 from models.schemas import ActivityDetail, ActivityItem, ActivityPage, LedgerSummary
 
 router = APIRouter(prefix="/api/ledger", tags=["Ledger"])
-
-# Bigtable column qualifiers (cf_data); same names as the Go ledger package.
-COL_PK = "pk"
-COL_TS = "ts_iso"
-COL_LEDGER_TYPE = "ledger_type"
-COL_SUBTYPE = "subtype"
-COL_SYMBOL = "symbol"
-COL_QUANTITY = "quantity"
-COL_PRICE = "price"
-COL_AMOUNT = "amount"
-COL_FEE = "fee"
-COL_STATUS = "status"
-COL_NOTES = "notes"
-COL_ORDER_ID = "order_id"
-COL_TRANSFER_ID = "transfer_id"
-COL_FILLED_QTY = "filled_qty"
-COL_AVG_FILL = "avg_fill_price"
-COL_ORDER_TYPE = "order_type"
-COL_FAILURE = "failure_reason"
-COL_NET_PL = "net_pl"
-COL_REALIZED = "realized_pl"
-COL_UNREALIZED = "unrealized_pl"
-COL_CASH = "cash_balance"
-COL_ACCT_VAL = "account_value"
-COL_BUYING = "buying_power"
-
-MAX_ACTIVITY_SCAN_ROWS = 50_000
-
-
-def _salt_prefix(account_id: str) -> str:
-    return hashlib.sha256(account_id.encode("utf-8")).hexdigest()[:4]
-
-
-def _summary_key(account_id: str, start_date: str, end_date: str) -> bytes:
-    return f"S#{_salt_prefix(account_id)}#{account_id}#{start_date}#{end_date}".encode(
-        "utf-8"
-    )
-
-
-def _activity_prefix(account_id: str) -> bytes:
-    return f"L#{_salt_prefix(account_id)}#{account_id}#".encode("utf-8")
-
-
-def _activity_row_key(account_id: str, rev_ts: int, activity_id: str) -> bytes:
-    return (
-        f"L#{_salt_prefix(account_id)}#{account_id}#{rev_ts:020d}#{activity_id}".encode(
-            "utf-8"
-        )
-    )
-
-
-def _index_key(activity_id: str) -> bytes:
-    return f"I#{activity_id}".encode("utf-8")
 
 
 def _parse_date_range(

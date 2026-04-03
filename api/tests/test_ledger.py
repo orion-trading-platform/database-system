@@ -4,7 +4,21 @@ from datetime import UTC, datetime
 
 from database import bigtable as bt
 from database.bigtable import reverse_timestamp
-from routers import ledger as ledger_r
+from ledger_shared import (
+    COL_FEE,
+    COL_LEDGER_TYPE,
+    COL_ORDER_TYPE,
+    COL_PK,
+    COL_PRICE,
+    COL_QUANTITY,
+    COL_STATUS,
+    COL_SUBTYPE,
+    COL_SYMBOL,
+    COL_TS,
+    activity_row_key,
+    index_key,
+    summary_key,
+)
 
 
 def _write_summary(account_id: str, start: str, end: str, **kwargs) -> None:
@@ -17,7 +31,7 @@ def _write_summary(account_id: str, start: str, end: str, **kwargs) -> None:
         "buying_power": 0.0,
     }
     defaults.update(kwargs)
-    key = ledger_r._summary_key(account_id, start, end)
+    key = summary_key(account_id, start, end)
     bt.write_row(bt.TABLE_LEDGER, key, defaults)
 
 
@@ -27,28 +41,28 @@ def _write_activity(account_id: str, activity_id: str, ts_iso: str, **cols) -> N
         t = t.replace(tzinfo=UTC)
     ts_us = int(t.timestamp() * 1_000_000)
     rev = reverse_timestamp(ts_us)
-    pk = ledger_r._activity_row_key(account_id, rev, activity_id)
+    pk = activity_row_key(account_id, rev, activity_id)
     row = {
-        ledger_r.COL_TS: ts_iso,
-        ledger_r.COL_LEDGER_TYPE: cols.get("type", "TRADE"),
-        ledger_r.COL_FEE: cols.get("fee", 0.0),
-        ledger_r.COL_STATUS: cols.get("status", "FILLED"),
+        COL_TS: ts_iso,
+        COL_LEDGER_TYPE: cols.get("type", "TRADE"),
+        COL_FEE: cols.get("fee", 0.0),
+        COL_STATUS: cols.get("status", "FILLED"),
     }
     if "subtype" in cols:
-        row[ledger_r.COL_SUBTYPE] = cols["subtype"]
+        row[COL_SUBTYPE] = cols["subtype"]
     if "symbol" in cols:
-        row[ledger_r.COL_SYMBOL] = cols["symbol"]
+        row[COL_SYMBOL] = cols["symbol"]
     if "quantity" in cols:
-        row[ledger_r.COL_QUANTITY] = cols["quantity"]
+        row[COL_QUANTITY] = cols["quantity"]
     if "price" in cols:
-        row[ledger_r.COL_PRICE] = cols["price"]
+        row[COL_PRICE] = cols["price"]
     if "order_type" in cols:
-        row[ledger_r.COL_ORDER_TYPE] = cols["order_type"]
+        row[COL_ORDER_TYPE] = cols["order_type"]
     bt.write_row(bt.TABLE_LEDGER, pk, row)
     bt.write_row(
         bt.TABLE_LEDGER,
-        ledger_r._index_key(activity_id),
-        {ledger_r.COL_PK: pk.decode("utf-8")},
+        index_key(activity_id),
+        {COL_PK: pk.decode("utf-8")},
     )
 
 
@@ -186,8 +200,8 @@ class TestLedgerActivity:
         fake_pk = "L#0000#acc#00000000000000009999#ghost"
         bt.write_row(
             bt.TABLE_LEDGER,
-            ledger_r._index_key("orphan"),
-            {ledger_r.COL_PK: fake_pk},
+            index_key("orphan"),
+            {COL_PK: fake_pk},
         )
         r = client.get("/api/ledger/activity/orphan")
         assert r.status_code == 404

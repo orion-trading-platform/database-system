@@ -2,12 +2,19 @@
 
 Run with: uv run python seed.py
 Options:
-    --users N      Number of users to create (default: 10)
-    --tickers N    Number of tickers to create (default: 20)
-    --clear        Clear existing data before seeding
+    --users N       Number of users to create (default: 10)
+    --tickers N     Number of tickers to create (default: 20)
+    --clear         Clear existing data before seeding
+    --as-of DATE    Anchor day YYYY-MM-DD in UTC for timestamps and ledger summary
+                    ranges (default: today UTC). Printed after seed for /api/ledger calls.
+
+Ledger summaries are written for (1) the anchor month's calendar bounds and (2) the
+seven UTC days ending on the anchor day, so GET /api/ledger/summary matches obvious
+frontend date pickers without hardcoded months.
 """
 
 import argparse
+import calendar
 import hashlib
 import random
 from datetime import UTC, datetime, timedelta
@@ -15,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from faker import Faker
 
 from database import bigtable as bt
+from ledger_shared import salt_prefix, write_transaction_ledger_row
 from orderdomain import OrderSide, OrderStatus, OrderType, order_row_payload
 
 fake = Faker()
@@ -24,8 +32,26 @@ random.seed(42)
 # Stock sectors for realistic tickers
 SECTORS = ["Technology", "Financial", "Healthcare", "Consumer", "Energy", "Industrial"]
 
-# Reference time for deterministic timestamps: 2026-03-31.
-REF_TIME = datetime(2026, 3, 31, 12, 0, 0, tzinfo=UTC)
+
+def _month_bounds_utc(d: datetime) -> tuple[str, str]:
+    """First and last calendar day (YYYY-MM-DD) for d's month in UTC."""
+    day = d.date()
+    first = day.replace(day=1)
+    _, last_n = calendar.monthrange(day.year, day.month)
+    last = day.replace(day=last_n)
+    return first.isoformat(), last.isoformat()
+
+
+def _rolling_week_bounds_utc(d: datetime) -> tuple[str, str]:
+    """Seven-day window ending on d's calendar date (UTC), inclusive."""
+    end = d.date()
+    start = end - timedelta(days=6)
+    return start.isoformat(), end.isoformat()
+
+
+def _parse_anchor_date(date_str: str) -> datetime:
+    d = datetime.strptime(date_str, "%Y-%m-%d").date()
+    return datetime(d.year, d.month, d.day, 12, 0, 0, tzinfo=UTC)
 
 
 def generate_ticker_symbol() -> str:
@@ -39,13 +65,12 @@ def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode()).hexdigest()
 
 
-def _salt_prefix(account_id: str) -> str:
-    """Replicate salt logic from ledger router."""
-    return hashlib.sha256(account_id.encode("utf-8")).hexdigest()[:4]
-
-
-def seed_ledger(account_ids: list[int], active_symbols: list[str]):
-    """Seed the Ledger table with deterministic data."""
+def seed_ledger(
+    account_ids: list[int],
+    active_symbols: list[str],
+    ref_time: datetime,
+):
+    """Seed Ledger activity and summary rows aligned to ref_time (UTC)."""
     print("Seeding Ledger database...")
 
     # Column names aligned with routers/ledger.py.
@@ -71,11 +96,11 @@ def seed_ledger(account_ids: list[int], active_symbols: list[str]):
 
     for account_id in account_ids:
         acc_str = str(account_id)
-        salt = _salt_prefix(acc_str)
+        salt = salt_prefix(acc_str)
 
-        # Generate 5 activities per account over the last 5 days
-        for i in range(5):
-            ts = REF_TIME - timedelta(days=i, hours=random.randint(0, 23))
+        # One activity per day for the last 7 days (matches rolling week summary)
+        for i in range(7):
+            ts = ref_time - timedelta(days=i, hours=random.randint(0, 23))
             ts_us = int(ts.timestamp() * 1_000_000)
             rev_ts = bt.MAX_TIMESTAMP - ts_us
             activity_id = f"act_{account_id}_{i}"
@@ -107,36 +132,44 @@ def seed_ledger(account_ids: list[int], active_symbols: list[str]):
             bt.write_row(bt.TABLE_LEDGER, index_key, {"pk": row_key.decode("utf-8")})
             activity_count += 1
 
-        # Current month summary: March 2026
-        start_date = "2026-03-01"
-        end_date = "2026-03-31"
-        summary_key = f"S#{salt}#{acc_str}#{start_date}#{end_date}".encode("utf-8")
-
-        bt.write_row(
-            bt.TABLE_LEDGER,
-            summary_key,
-            {
-                COL_NET_PL: round(random.uniform(-1000, 5000), 2),
-                COL_REALIZED: round(random.uniform(0, 3000), 2),
-                COL_UNREALIZED: round(random.uniform(-500, 2000), 2),
-                COL_CASH: round(random.uniform(1000, 100000), 2),
-                COL_ACCT_VAL: round(random.uniform(10000, 200000), 2),
-                COL_BUYING: round(random.uniform(5000, 50000), 2),
-            },
-        )
-        summary_count += 1
+        metrics = {
+            COL_NET_PL: round(random.uniform(-1000, 5000), 2),
+            COL_REALIZED: round(random.uniform(0, 3000), 2),
+            COL_UNREALIZED: round(random.uniform(-500, 2000), 2),
+            COL_CASH: round(random.uniform(1000, 100000), 2),
+            COL_ACCT_VAL: round(random.uniform(10000, 200000), 2),
+            COL_BUYING: round(random.uniform(5000, 50000), 2),
+        }
+        month_start, month_end = _month_bounds_utc(ref_time)
+        week_start, week_end = _rolling_week_bounds_utc(ref_time)
+        for start_date, end_date in (
+            (month_start, month_end),
+            (week_start, week_end),
+        ):
+            summary_key = f"S#{salt}#{acc_str}#{start_date}#{end_date}".encode(
+                "utf-8"
+            )
+            bt.write_row(bt.TABLE_LEDGER, summary_key, dict(metrics))
+            summary_count += 1
 
     print(f"  Created {activity_count} ledger activities and index entries")
     print(f"  Created {summary_count} ledger summary entries")
 
 
-def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = False):
-    """Seed all Bigtable tables with Faker-generated data."""
+def seed_bigtable(
+    num_users: int = 10,
+    num_tickers: int = 20,
+    clear: bool = False,
+    ref_time: datetime | None = None,
+):
+    """Seed all Bigtable tables. Timestamps and ledger summary ranges use ref_time (default: now UTC)."""
     if clear:
         print("Clearing existing Bigtable data...")
         bt.cleanup()
 
+    anchor = ref_time if ref_time is not None else datetime.now(UTC)
     print("Seeding Bigtable database...")
+    print(f"  Anchor time (UTC): {anchor.isoformat()}")
 
     # --- Users ---
     user_ids = []
@@ -152,7 +185,7 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
             {
                 "email": email,
                 "password_hash": hash_password("password123"), 
-                "created_at": int(REF_TIME.timestamp() * 1_000_000),
+                "created_at": int(anchor.timestamp() * 1_000_000),
             },
         )
         email_key = f"user_email#{email}".encode()
@@ -218,7 +251,7 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
     # --- Market Snapshots ---
     active_symbols = [s for s, a in ticker_symbols if a]
     snapshot_count = 0
-    ref_ts_us = int(REF_TIME.timestamp() * 1_000_000)
+    ref_ts_us = int(anchor.timestamp() * 1_000_000)
     for symbol in active_symbols:
         snapshot_key = f"snapshot#{symbol}".encode()
         bt.write_row(
@@ -338,42 +371,49 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
                 bt.TABLE_HOLDINGS,
                 row_key,
                 {
-                    "quantity": float(random.randint(10, 500)),
-                    "cost_basis": round(random.uniform(50, 300), 2),
+                    "qty": float(random.randint(10, 500)),
+                    "basis": round(random.uniform(50, 300), 2),
                 },
             )
             holding_count += 1
     print(f"  Created {holding_count} holdings")
 
-    # --- Transactions ---
+    seed_ledger(account_ids, [s for s, _ in ticker_symbols], anchor)
+
     tx_count = 0
     for account_id in account_ids:
-        for i in range(5):
+        for i in range(3):
             tx_ts = ref_ts_us - (i * 3600 * 1_000_000)
-            row_key = bt.create_row_key(str(account_id), bt.MAX_TIMESTAMP - tx_ts)
             tx_type = random.choice(["DEPOSIT", "WITHDRAWAL", "TRADE"])
             amount = round(random.uniform(-5000, 10000), 2)
             if tx_type == "DEPOSIT":
                 amount = abs(amount)
             elif tx_type == "WITHDRAWAL":
                 amount = -abs(amount)
-            bt.write_row(
-                bt.TABLE_TRANSACTIONS,
-                row_key,
-                {
-                    "type": tx_type,
-                    "amount": amount,
-                    "transaction_id": f"tx_{account_id}_{i}",
-                },
+            write_transaction_ledger_row(
+                str(account_id),
+                tx_ts,
+                tx_type,
+                amount,
+                f"seed_tx_{account_id}_{i}",
             )
             tx_count += 1
-    print(f"  Created {tx_count} transactions")
+    print(f"  Created {tx_count} sample transactions in Ledger")
 
-    seed_ledger(account_ids, [s for s, _ in ticker_symbols])
+    month_s, month_e = _month_bounds_utc(anchor)
+    week_s, week_e = _rolling_week_bounds_utc(anchor)
+    sample_acc = str(account_ids[0]) if account_ids else "(none)"
 
     print("\nBigtable seeding complete!")
     print(f"\nSample user IDs: {user_ids[:3]}")
     print(f"Sample account IDs: {account_ids[:3]}")
+    print("\nLedger summary (GET /api/ledger/summary)")
+    print(f"  account_id={sample_acc}")
+    print(f"  This month:  startDate={month_s}  endDate={month_e}")
+    print(f"  Last 7 days: startDate={week_s}  endDate={week_e}")
+    print(
+        "  Activity (GET /api/ledger/activity) uses the same startDate/endDate range."
+    )
 
 
 def main():
@@ -382,14 +422,28 @@ def main():
     parser.add_argument("--users", type=int, default=10, help="Number of users")
     parser.add_argument("--tickers", type=int, default=20, help="Number of tickers")
     parser.add_argument("--clear", action="store_true", help="Clear existing data")
+    parser.add_argument(
+        "--as-of",
+        type=str,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="Anchor calendar day in UTC for timestamps and ledger ranges (default: today UTC)",
+    )
     args = parser.parse_args()
 
+    ref = _parse_anchor_date(args.as_of) if args.as_of else None
+
     print("=" * 50)
-    print("Seeding Bigtable with Faker test data (Deterministic)...")
+    print("Seeding Bigtable with Faker test data...")
     print(f"  Users: {args.users}, Tickers: {args.tickers}")
     print("=" * 50)
 
-    seed_bigtable(num_users=args.users, num_tickers=args.tickers, clear=args.clear)
+    seed_bigtable(
+        num_users=args.users,
+        num_tickers=args.tickers,
+        clear=args.clear,
+        ref_time=ref,
+    )
 
     print("=" * 50)
     print("Database seeding complete!")

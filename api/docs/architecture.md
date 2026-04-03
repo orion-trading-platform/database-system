@@ -1,0 +1,88 @@
+# Trading platform — architecture
+
+FastAPI (`api/`) for local dev, tests, and OpenAPI; Chi + **`api-go/`** for production against GCP Bigtable. Python uses an in-memory Bigtable mock when `USE_LOCAL_DB=true`.
+
+## Stacks
+
+| | |
+| --- | --- |
+| **Production** | `api-go/` → Bigtable (mock off). |
+| **Local / CI** | `api/` → mock in `database/bigtable.py`; pytest; Scalar at `/docs`. |
+
+**`seed.py`** loads demo data; sample transactions use `write_transaction_ledger_row` into **`Ledger`** only.
+
+## Transactions and Ledger
+
+The old dedicated Bigtable **`Transactions`** table is **removed**. Those events are stored only in **`Ledger`** (same as **`TABLE_LEDGER`** in code): activity rows **`L#…`**, index **`I#{transaction_id}`**, column **`source=transactions_api`** so they are distinct from other ledger lines. Row keys and column names are shared by **`api/routers/transactions.py`** and **`api/routers/ledger.py`** via **`ledger_shared.py`** (Python) and the **`ledger`** package (Go).
+
+| | |
+| --- | --- |
+| **`POST` / `GET` `/transactions`** | HTTP façade only: same URLs, JSON, and status codes as before the migration; those events are stored only in **`Ledger`**, not in a separate **`Transactions`** table. **`GET /transactions`** returns rows where **`source=transactions_api`**. |
+| **`/api/ledger/*`** | Same **`TABLE_LEDGER`**: summaries **`S#…`**, activity **`L#…`**, lookup **`I#…`**. Can list **all** activity, including rows created by **`POST /transactions`**. |
+
+**Backwards compatibility:** only storage moved; clients need no changes. Python and Go match validation (e.g. **422** for bad **`type`**, missing **`account_id`**, invalid **`limit`**). Schemas: **`api/models/schemas.py`**; checks in **`api/tests/test_bigtable_endpoints.py`** and **`api-go/handlers/handlers_test.go`**.
+
+## Bigtable tables (reference)
+
+**`TABLE_*`** names live in **`database/bigtable.py`**: Users, Accounts, Tickers, Watchlists, MarketData, Snapshots, Orders, Holdings, **`Ledger`** (**`S#`** summaries, **`L#`** activity, **`I#`** indexes). There is no **`Transactions`** table—see [Transactions and Ledger](#transactions-and-ledger) above.
+
+## API endpoints ↔ Bigtable
+
+Handlers live under **`api/routers/`**. Order row keys use **`TICKER#STATUS#TIMESTAMP`** (see **`repositories/order_repository.py`**). Market ticks use **`TICKER#reverse_timestamp`**.
+
+### Users and accounts
+
+| Request | Reads | Writes |
+| --- | --- | --- |
+| `POST /users` | `Users` **`user_email#{email}`** (uniqueness) | `Users` primary **`user#{user_id}`** (padded id) and **`user_email#{email}`** index → `user_id` |
+| `GET /users/{id}` numeric | `Users` **`user#{id}`** | — |
+| `GET /users/{id}` non-numeric (email) | **`user_email#…`** then **`user#{id}`** | — |
+| `GET /accounts/{account_id}/balance` | `Accounts` **`account#{account_id}`** | — |
+| `PATCH /accounts/{account_id}/balance` | `Accounts` same row | `Accounts` same row (optimistic version) |
+
+`account_id` on account routes is an **integer** in the API.
+
+### Watchlists and tickers
+
+| Request | Reads | Writes |
+| --- | --- | --- |
+| `GET /watchlists/{u_id}` | `Users` **`user#{u_id}`**; prefix **`watchlist#{u_id:020d}#`** on `Watchlists` | — |
+| `POST /watchlists/{u_id}` | `Users`; **`ticker#{symbol}`** on `Tickers`; existing **`watchlist#{u_id:020d}#{ticker}`** | one `Watchlists` row **`watchlist#{u_id:020d}#{ticker}`** |
+| `DELETE /watchlists/{u_id}/{ticker}` | **`watchlist#{u_id:020d}#{ticker}`** | delete that row |
+| `GET /tickers` | prefix **`ticker#`** on `Tickers`, limit **10000**, filter/paginate in memory | — |
+
+### Market data and snapshots
+
+| Request | Reads | Writes |
+| --- | --- | --- |
+| `POST /market-data/ticks` | — | `MarketData` **`{ticker}#{rev_ts}`** |
+| `GET /market-data/history` | prefix **`{ticker}#`** on `MarketData` | — |
+| `GET /snapshots` | prefix **`snapshot#`** on `Snapshots`, limit **10000**, sort/page in memory | — |
+| `PUT /snapshots` | **`ticker#{symbol}`** on `Tickers` (must exist) | **`snapshot#{symbol}`** on `Snapshots` |
+
+### Orders and holdings
+
+| Request | Reads | Writes |
+| --- | --- | --- |
+| `POST /orders` | — | `Orders` **`TICKER#PENDING#ts`** |
+| `GET /orders/active` | prefix scans on `Orders` for **PENDING** / **PARTIALLY_FILLED** (per ticker), or table prefix scan + in-memory filter if no ticker | — |
+| `PATCH /orders/{ticker}/{timestamp}/status` | up to two **`read_row`** attempts (**PENDING** then **PARTIALLY_FILLED**) | **`delete_row`** old key, **`write_row`** new key (status may change key) |
+| `GET /holdings/{acc_id}` | prefix **`{acc_id}#`** on `Holdings` | — |
+| `PUT /holdings/{acc_id}` | — | **`{acc_id}#{ticker}`** upsert on `Holdings` |
+| `GET /holdings/{acc_id}/{ticker}` | one **`{acc_id}#{ticker}`** row or zero-filled response | — |
+
+### Transactions and ledger
+
+| Request | Reads | Writes |
+| --- | --- | --- |
+| `POST /transactions` | — | `Ledger` activity **`L#…`** + index **`I#{transaction_id}`**, **`source=transactions_api`** |
+| `GET /transactions?account_id=` | `Ledger` prefix **`L#salt#account#`**, rows with **`source=transactions_api`** only | — |
+| `GET /api/ledger/summary` | `Ledger` **`S#…`** for account + date range | — |
+| `GET /api/ledger/activity` | **`L#salt#account#`** scan up to **`MAX_ACTIVITY_SCAN_ROWS`**, filter + page in memory | — |
+| `GET /api/ledger/activity/{id}` | **`I#{id}`** then follow to primary **`L#…`** | — |
+
+How **`/transactions`** and **`/api/ledger`** relate to **`Ledger`** is covered in [Transactions and Ledger](#transactions-and-ledger) (section above).
+
+## Workflow
+
+Local setup, running the APIs, Docker, and tests are documented in the repository **[README.md](../../README.md)**.

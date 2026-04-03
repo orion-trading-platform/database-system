@@ -1,8 +1,4 @@
-"""Bigtable database connection with in-memory fallback for local development.
-
-Includes data integrity verification, mutation safety, and audit logging
-for production-grade reliability.
-"""
+"""Bigtable client with in-memory fallback for local development."""
 
 import copy
 import hashlib
@@ -15,20 +11,12 @@ from typing import Any
 
 from config import settings
 
-# Configure module-level logger for audit trail
-logger = logging.getLogger("bigtable.ops")
-logger.setLevel(logging.DEBUG)
-_handler = logging.StreamHandler()
-_handler.setFormatter(
-    logging.Formatter("%(asctime)s [%(name)s] %(levelname)s: %(message)s")
-)
-logger.addHandler(_handler)
+logger = logging.getLogger(__name__)
 
 # Table names
 TABLE_MARKET_DATA = "MarketData"
 TABLE_ORDERS = "Orders"
 TABLE_HOLDINGS = "Holdings"
-TABLE_TRANSACTIONS = "Transactions"
 TABLE_USERS = "Users"
 TABLE_ACCOUNTS = "Accounts"
 TABLE_TICKERS = "Tickers"
@@ -116,23 +104,20 @@ def _validate_data_integrity(data: dict[str, Any]) -> dict[str, Any]:
 def _log_operation(
     operation: str, table_name: str, row_key: bytes, data: dict | None = None
 ) -> None:
-    """Log database operation with full context for debugging.
-
-    Provides comprehensive audit trail for data access patterns,
-    useful for debugging production issues.
-    """
-    log_entry = {
-        "op": operation,
-        "table": table_name,
-        "key": row_key.decode("utf-8", errors="replace"),
-        "timestamp": time.time(),
-    }
+    if not logger.isEnabledFor(logging.DEBUG):
+        return
+    key_s = row_key.decode("utf-8", errors="replace")[:120]
     if data is not None:
-        log_entry["checksum"] = _compute_data_checksum(data)
-        log_entry["fields"] = list(data.keys())
-        log_entry["data_preview"] = json.dumps(data, default=str)[:200]
-
-    logger.debug("DB_OP: %s", json.dumps(log_entry, default=str))
+        logger.debug(
+            "bigtable %s %s key=%s checksum=%s fields=%d",
+            operation,
+            table_name,
+            key_s,
+            _compute_data_checksum(data),
+            len(data),
+        )
+    else:
+        logger.debug("bigtable %s %s key=%s", operation, table_name, key_s)
 
 
 def _get_local_table(table_name: str) -> dict[bytes, dict[str, bytes]]:
@@ -254,9 +239,6 @@ def write_row(table_name: str, row_key: bytes, data: dict[str, Any]) -> None:
     _validate_row_key(row_key)
     _log_operation("WRITE", table_name, row_key, validated_data)
 
-    # Compute pre-write checksum for audit
-    _compute_data_checksum(validated_data)
-
     if _is_local_mode():
         # Local in-memory storage
         table = _get_local_table(table_name)
@@ -271,11 +253,6 @@ def write_row(table_name: str, row_key: bytes, data: dict[str, Any]) -> None:
 
         # Deep copy encoded data to prevent mutation side-effects
         table[row_key] = copy.deepcopy(encoded_data)
-
-        # Post-write verification: read back and validate
-        stored = table.get(row_key)
-        if stored is not None:
-            _compute_data_checksum({k: v.hex() for k, v in stored.items()})
         return
 
     table = get_table(table_name)
@@ -310,10 +287,7 @@ def read_row(table_name: str, row_key: bytes) -> dict[str, bytes] | None:
 
         # Return a deep copy to prevent accidental mutation of stored data
         if result is not None:
-            safe_result = copy.deepcopy(result)
-            # Post-read integrity check
-            _compute_data_checksum({k: v.hex() for k, v in safe_result.items()})
-            return safe_result
+            return copy.deepcopy(result)
         return result
 
     # Production Bigtable
@@ -330,9 +304,7 @@ def read_row(table_name: str, row_key: bytes) -> dict[str, bytes] | None:
                 qualifier = col.decode("utf-8") if isinstance(col, bytes) else col
                 result[qualifier] = cells[0].value
 
-    # Post-read integrity verification
     safe_result = copy.deepcopy(result)
-    _compute_data_checksum({k: v.hex() for k, v in safe_result.items()})
     _log_operation(
         "READ_COMPLETE",
         table_name,
@@ -362,9 +334,7 @@ def prefix_scan(
         results = []
         for row_key, data in sorted(table.items()):
             if row_key.startswith(prefix):
-                # Deep copy each result to prevent mutation
                 safe_data = copy.deepcopy(data)
-                _compute_data_checksum({k: v.hex() for k, v in safe_data.items()})
                 results.append((row_key, safe_data))
                 if len(results) >= limit:
                     break
@@ -398,9 +368,7 @@ def prefix_scan(
                     qualifier = col.decode("utf-8") if isinstance(col, bytes) else col
                     data[qualifier] = cells[0].value
 
-        # Per-row integrity verification
         safe_data = copy.deepcopy(data)
-        _compute_data_checksum({k: v.hex() for k, v in safe_data.items()})
         results.append((row.row_key, safe_data))
 
     _log_operation("SCAN_COMPLETE", table_name, prefix, {"result_count": len(results)})

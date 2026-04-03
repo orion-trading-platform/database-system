@@ -1,9 +1,5 @@
 package models
 
-// ===========================================================================
-// User Models
-// ===========================================================================
-
 type UserCreate struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
@@ -14,10 +10,6 @@ type UserRead struct {
 	Email     string `json:"email"`
 	CreatedAt string `json:"created_at"`
 }
-
-// ===========================================================================
-// Account Models
-// ===========================================================================
 
 type BalanceUpdate struct {
 	Amount  float64 `json:"amount"`
@@ -31,10 +23,6 @@ type BalanceRead struct {
 	Version   int64   `json:"version"`
 }
 
-// ===========================================================================
-// Ticker Models
-// ===========================================================================
-
 type TickerRead struct {
 	TickerSymbol string `json:"ticker_symbol"`
 	CompanyName  string `json:"company_name"`
@@ -46,10 +34,6 @@ type TickerList struct {
 	Tickers []TickerRead `json:"tickers"`
 	Total   int          `json:"total"`
 }
-
-// ===========================================================================
-// Watchlist Models
-// ===========================================================================
 
 type WatchlistAdd struct {
 	Ticker string `json:"ticker"`
@@ -64,10 +48,6 @@ type WatchlistRead struct {
 	UID   int64           `json:"u_id"`
 	Items []WatchlistItem `json:"items"`
 }
-
-// ===========================================================================
-// Market Snapshot Models
-// ===========================================================================
 
 type MarketSnapshotRead struct {
 	TickerSymbol   string   `json:"ticker_symbol"`
@@ -86,10 +66,6 @@ type MarketSnapshotList struct {
 	Snapshots []MarketSnapshotRead `json:"snapshots"`
 	Total     int                  `json:"total"`
 }
-
-// ===========================================================================
-// Market Data Models
-// ===========================================================================
 
 type MarketTickCreate struct {
 	Ticker string  `json:"ticker"`
@@ -110,10 +86,6 @@ type MarketHistoryRead struct {
 	Ticker string           `json:"ticker"`
 	Ticks  []MarketTickRead `json:"ticks"`
 }
-
-// ===========================================================================
-// Order Models
-// ===========================================================================
 
 type OrderCreate struct {
 	Ticker     string  `json:"ticker"`
@@ -148,10 +120,6 @@ type ActiveOrdersList struct {
 	Total  int         `json:"total"`
 }
 
-// ===========================================================================
-// Holdings Models
-// ===========================================================================
-
 type HoldingRead struct {
 	Ticker    string  `json:"ticker"`
 	Quantity  float64 `json:"quantity"`
@@ -168,10 +136,6 @@ type PortfolioRead struct {
 	AccountID string        `json:"account_id"`
 	Holdings  []HoldingRead `json:"holdings"`
 }
-
-// ===========================================================================
-// Transaction Models
-// ===========================================================================
 
 type TransactionCreate struct {
 	AccountID     string  `json:"account_id"`
@@ -193,10 +157,6 @@ type TransactionList struct {
 	Transactions []TransactionRead `json:"transactions"`
 	Total        int               `json:"total"`
 }
-
-// ===========================================================================
-// Ledger API: JSON keys follow client contracts.
-// ===========================================================================
 
 // LedgerSummary is P&L and cash metrics for a date range.
 type LedgerSummary struct {
@@ -242,10 +202,6 @@ type ActivityPage struct {
 	TotalItems int            `json:"totalItems"`
 	TotalPages int            `json:"totalPages"`
 }
-
-// ===========================================================================
-// Generic Error
-// ===========================================================================
 
 type ErrorResponse struct {
 	Detail string `json:"detail"`

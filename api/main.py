@@ -46,7 +46,7 @@ app = FastAPI(
 ## Trading Platform API
 
 A high-performance trading platform API built with:
-- **Bigtable** for all data storage (users, accounts, tickers, market data, orders, holdings, transactions)
+- **Bigtable** for all data storage (users, accounts, tickers, market data, orders, holdings, ledger activity)
 
 ### User & Account Endpoints
 - `/users` - User authentication and management
@@ -59,7 +59,7 @@ A high-performance trading platform API built with:
 - `/market-data` - Real-time tick ingestion and historical data
 - `/orders` - Order placement and matching engine polling
 - `/holdings` - Portfolio holdings management
-- `/transactions` - Immutable transaction ledger
+- `/transactions` - Deposits, trades, withdrawals (Ledger)
 
 ### Ledger
 - `/api/ledger/summary` - P&amp;L and balances for a date range

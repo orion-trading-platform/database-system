@@ -6,11 +6,6 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
-# =============================================================================
-# User Schemas
-# =============================================================================
-
-
 class UserCreate(BaseModel):
     """Schema for creating a new user."""
 
@@ -24,23 +19,6 @@ class UserRead(BaseModel):
     user_id: int
     email: str
     created_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-# =============================================================================
-# Account Schemas
-# =============================================================================
-
-
-class AccountRead(BaseModel):
-    """Schema for reading account data."""
-
-    account_id: int
-    user_id: int
-    balance: Decimal
-    currency: str
-    version: int
 
     model_config = {"from_attributes": True}
 
@@ -65,11 +43,6 @@ class BalanceRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
-# =============================================================================
-# Ticker Schemas
-# =============================================================================
-
-
 class TickerRead(BaseModel):
     """Schema for reading ticker data."""
 
@@ -86,11 +59,6 @@ class TickerList(BaseModel):
 
     tickers: list[TickerRead]
     total: int
-
-
-# =============================================================================
-# Watchlist Schemas
-# =============================================================================
 
 
 class WatchlistAdd(BaseModel):
@@ -113,11 +81,6 @@ class WatchlistRead(BaseModel):
 
     u_id: int
     items: list[WatchlistItem]
-
-
-# =============================================================================
-# MarketSnapshot Schemas
-# =============================================================================
 
 
 class MarketSnapshotRead(BaseModel):
@@ -146,11 +109,6 @@ class MarketSnapshotList(BaseModel):
     total: int
 
 
-# =============================================================================
-# MarketData schemas; Bigtable.
-# =============================================================================
-
-
 class MarketTickCreate(BaseModel):
     """Schema for ingesting a market data tick."""
 
@@ -170,25 +128,11 @@ class MarketTickRead(BaseModel):
     source: str
 
 
-class MarketHistoryQuery(BaseModel):
-    """Schema for querying market history."""
-
-    ticker: str = Field(..., max_length=10)
-    start_ts: int | None = Field(None, description="Start timestamp in microseconds")
-    end_ts: int | None = Field(None, description="End timestamp in microseconds")
-    limit: int = Field(100, ge=1, le=1000)
-
-
 class MarketHistoryRead(BaseModel):
     """Schema for market history response."""
 
     ticker: str
     ticks: list[MarketTickRead]
-
-
-# =============================================================================
-# Order schemas; Bigtable.
-# =============================================================================
 
 
 class OrderCreate(BaseModel):
@@ -225,23 +169,11 @@ class OrderStatusPatch(BaseModel):
     filled_qty: float = Field(..., gt=0)
 
 
-class ActiveOrdersQuery(BaseModel):
-    """Schema for querying active orders."""
-
-    ticker: str | None = Field(None, max_length=10)
-    limit: int = Field(100, ge=1, le=1000)
-
-
 class ActiveOrdersList(BaseModel):
     """Schema for list of active orders."""
 
     orders: list[OrderRead]
     total: int
-
-
-# =============================================================================
-# Holdings Schemas (Bigtable)
-# =============================================================================
 
 
 class HoldingRead(BaseModel):
@@ -267,11 +199,6 @@ class PortfolioRead(BaseModel):
     holdings: list[HoldingRead]
 
 
-# =============================================================================
-# Transaction schemas; Bigtable.
-# =============================================================================
-
-
 class TransactionCreate(BaseModel):
     """Schema for creating a transaction."""
 
@@ -291,26 +218,12 @@ class TransactionRead(BaseModel):
     transaction_id: str
 
 
-class TransactionQuery(BaseModel):
-    """Schema for querying transactions."""
-
-    account_id: str
-    start_ts: int | None = Field(None, description="Start timestamp in microseconds")
-    end_ts: int | None = Field(None, description="End timestamp in microseconds")
-    limit: int = Field(100, ge=1, le=1000)
-
-
 class TransactionList(BaseModel):
     """Schema for list of transactions."""
 
     account_id: str
     transactions: list[TransactionRead]
     total: int
-
-
-# =============================================================================
-# Ledger API
-# =============================================================================
 
 
 class LedgerSummary(BaseModel):

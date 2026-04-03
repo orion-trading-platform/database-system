@@ -25,4 +25,8 @@ const (
 	ColCashBalance   = "cash_balance"
 	ColAccountValue  = "account_value"
 	ColBuyingPower   = "buying_power"
+	ColSource        = "source"
 )
+
+// Value stored in ColSource for POST /transactions rows.
+const TransactionsAPISource = "transactions_api"

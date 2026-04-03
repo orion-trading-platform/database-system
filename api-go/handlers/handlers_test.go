@@ -24,13 +24,7 @@ func newTestDB(t *testing.T) *database.DB {
 	return db
 }
 
-// ---------------------------------------------------------------------------
-// Health and root: exercise handlers directly, not only the main router.
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Users
-// ---------------------------------------------------------------------------
+// Health/root: call handlers directly (not only main router).
 
 func TestCreateUser(t *testing.T) {
 	db := newTestDB(t)
@@ -154,10 +148,6 @@ func TestGetUser_ByEmail(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Accounts
-// ---------------------------------------------------------------------------
-
 func seedAccount(t *testing.T, db *database.DB, accountID int64, balance float64, version int64) {
 	t.Helper()
 	key := database.CreateRowKey("account", accountID)
@@ -267,10 +257,6 @@ func TestUpdateBalance_InsufficientFunds(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Tickers
-// ---------------------------------------------------------------------------
-
 func seedTicker(t *testing.T, db *database.DB, symbol, company, sector string, active bool) {
 	t.Helper()
 	key := fmt.Sprintf("ticker#%s", symbol)
@@ -346,10 +332,6 @@ func TestListTickers_Search(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Market Data
-// ---------------------------------------------------------------------------
-
 func TestCreateTick(t *testing.T) {
 	db := newTestDB(t)
 	h := &MarketDataHandler{Rows: db}
@@ -411,10 +393,6 @@ func TestGetHistory_MissingTicker(t *testing.T) {
 		t.Errorf("expected 400 for missing ticker, got %d", w.Code)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Orders
-// ---------------------------------------------------------------------------
 
 func TestCreateOrder(t *testing.T) {
 	db := newTestDB(t)
@@ -678,10 +656,6 @@ func TestGetActiveOrders_IncludesPartiallyFilled(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Holdings
-// ---------------------------------------------------------------------------
-
 func TestUpdateAndGetHolding(t *testing.T) {
 	db := newTestDB(t)
 	h := &HoldingsHandler{Rows: db}
@@ -758,10 +732,6 @@ func TestGetHoldings_Portfolio(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Transactions
-// ---------------------------------------------------------------------------
-
 func TestCreateTransaction(t *testing.T) {
 	db := newTestDB(t)
 	h := &TransactionsHandler{Rows: db}
@@ -786,11 +756,87 @@ func TestCreateTransaction(t *testing.T) {
 	}
 }
 
+func TestCreateTransactionInvalidType(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+	body := `{"account_id":"a","type":"INVALID","amount":1,"transaction_id":"x"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for invalid type, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestTransactionsJSONContractMatchesPython(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+	body := `{"account_id":"GOCOMPAT","type":"DEPOSIT","amount":99.5,"transaction_id":"go-tx-1"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("POST: %d %s", w.Code, w.Body.String())
+	}
+	var postObj map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &postObj); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"account_id", "timestamp", "type", "amount", "transaction_id"} {
+		if _, ok := postObj[k]; !ok {
+			t.Errorf("POST JSON missing key %q", k)
+		}
+	}
+	if len(postObj) != 5 {
+		t.Errorf("POST JSON want exactly 5 keys, got %d", len(postObj))
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/transactions?account_id=GOCOMPAT", nil)
+	w = httptest.NewRecorder()
+	h.GetTransactions(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET: %d %s", w.Code, w.Body.String())
+	}
+	var getObj map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &getObj); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"account_id", "transactions", "total"} {
+		if _, ok := getObj[k]; !ok {
+			t.Errorf("GET JSON missing key %q", k)
+		}
+	}
+}
+
+func TestGetTransactionsLimitValidation(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+	req := httptest.NewRequest(http.MethodGet, "/transactions?account_id=a&limit=notint", nil)
+	w := httptest.NewRecorder()
+	h.GetTransactions(w, req)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("invalid limit: want 422, got %d", w.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/transactions?account_id=a&limit=0", nil)
+	w = httptest.NewRecorder()
+	h.GetTransactions(w, req)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("limit 0: want 422, got %d", w.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/transactions?account_id=a&limit=5000", nil)
+	w = httptest.NewRecorder()
+	h.GetTransactions(w, req)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("limit >1000: want 422, got %d", w.Code)
+	}
+}
+
 func TestGetTransactions(t *testing.T) {
 	db := newTestDB(t)
 	h := &TransactionsHandler{Rows: db}
 
-	// Create several transactions
 	types := []string{"DEPOSIT", "TRADE", "WITHDRAWAL"}
 	for i, txType := range types {
 		body := fmt.Sprintf(`{"account_id":"txacc","type":"%s","amount":%d.0,"transaction_id":"tx-%d"}`, txType, (i+1)*100, i)
@@ -823,14 +869,10 @@ func TestGetTransactions_MissingAccountID(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.GetTransactions(w, req)
 
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("expected 400 for missing account_id, got %d", w.Code)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("expected 422 for missing account_id, got %d", w.Code)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Snapshots
-// ---------------------------------------------------------------------------
 
 func seedSnapshot(t *testing.T, db *database.DB, symbol string, price, change float64) {
 	t.Helper()
@@ -908,10 +950,6 @@ func TestUpdateSnapshot_TickerNotFound(t *testing.T) {
 		t.Errorf("expected 404, got %d", w.Code)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Watchlists
-// ---------------------------------------------------------------------------
 
 func seedUserForWatchlist(t *testing.T, db *database.DB, userID int64) {
 	t.Helper()
@@ -1032,10 +1070,6 @@ func TestWatchlist_RemoveNotFound(t *testing.T) {
 		t.Errorf("expected 404, got %d", w.Code)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Invalid JSON
-// ---------------------------------------------------------------------------
 
 func TestCreateUser_InvalidJSON(t *testing.T) {
 	db := newTestDB(t)

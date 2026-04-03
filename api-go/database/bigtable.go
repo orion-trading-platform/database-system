@@ -17,7 +17,6 @@ const (
 	TableMarketData   = "MarketData"
 	TableOrders       = "Orders"
 	TableHoldings     = "Holdings"
-	TableTransactions = "Transactions"
 	TableUsers        = "Users"
 	TableAccounts     = "Accounts"
 	TableTickers      = "Tickers"

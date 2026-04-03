@@ -1,12 +1,14 @@
 # Trading Platform API
 
-A trading platform API built with FastAPI, Cloud SQL (PostgreSQL), and Bigtable. This repository also includes a Go implementation under `api-go/`.
+Backend for a trading platform: **Go** in `api-go/` is intended for **deployment** against GCP Bigtable. **FastAPI** in `api/` drives **local development**, **pytest**, Scalar docs, and an **in-memory Bigtable mock** so you can work without GCP.
+
+**Architecture overview:** [api/docs/architecture.md](api/docs/architecture.md)
 
 ## For Other Teams: Using This API
 
 ### Quick Start (Local Development)
 
-Local mode uses SQLite for relational data and an in-memory Bigtable mock. It is **not** the process default in code: you need `USE_LOCAL_DB=true` in the environment. The simplest way is to copy the example env file before running anything.
+Local mode uses an in-memory Bigtable mock. It is **not** the process default in code: set `USE_LOCAL_DB=true` in the environment. Copy the example env file before running anything.
 
 ```bash
 cd api
@@ -19,6 +21,8 @@ uv sync
 
 # Optional: seed with explicit counts. On first startup the app also auto-seeds
 # the in-memory Bigtable when local mode is on and storage is empty.
+# After seeding, the console prints startDate/endDate pairs for /api/ledger/summary
+# (current UTC month and last 7 days). Use --as-of YYYY-MM-DD to fix the anchor day.
 uv run python seed.py
 
 # Start the server
@@ -29,7 +33,7 @@ Open http://localhost:8000/docs for interactive API documentation.
 
 ### Quick Start (Docker)
 
-From the `api/` directory, Compose builds and runs the service. **`docker-compose.yml` sets `USE_LOCAL_DB=false`**, so the container expects reachable Cloud SQL and Bigtable configuration in `.env`, not the local mock.
+From the `api/` directory, Compose builds and runs the service. **`docker-compose.yml` sets `USE_LOCAL_DB=false`**, so the container expects reachable GCP Bigtable credentials in `.env`, not the local mock.
 
 ```bash
 cd api
