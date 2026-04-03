@@ -8,8 +8,8 @@ from config import settings
 # Force local in-memory mode for all tests
 settings.use_local_db = True
 
-from database import bigtable as bt
-from main import app
+from database import bigtable as bt  # noqa: E402
+from main import app  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

@@ -11,7 +11,7 @@ import (
 
 // HoldingsHandler handles holdings endpoints.
 type HoldingsHandler struct {
-	DB *database.DB
+	Rows bigtableRows
 }
 
 // GetHoldings handles GET /holdings/{acc_id}
@@ -19,7 +19,7 @@ func (h *HoldingsHandler) GetHoldings(w http.ResponseWriter, r *http.Request) {
 	accID := r.PathValue("acc_id")
 
 	prefix := fmt.Sprintf("%s#", accID)
-	rows, err := h.DB.PrefixScan(r.Context(), database.TableHoldings, prefix, 1000)
+	rows, err := h.Rows.PrefixScan(r.Context(), database.TableHoldings, prefix, 1000)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -54,7 +54,7 @@ func (h *HoldingsHandler) UpdateHolding(w http.ResponseWriter, r *http.Request) 
 	}
 
 	rowKey := database.CreateRowKey(accID, req.Ticker)
-	err := h.DB.WriteRow(r.Context(), database.TableHoldings, rowKey, map[string]interface{}{
+	err := h.Rows.WriteRow(r.Context(), database.TableHoldings, rowKey, map[string]interface{}{
 		"qty":   req.Quantity,
 		"basis": req.CostBasis,
 	})
@@ -76,7 +76,7 @@ func (h *HoldingsHandler) GetHolding(w http.ResponseWriter, r *http.Request) {
 	ticker := r.PathValue("ticker")
 
 	rowKey := database.CreateRowKey(accID, ticker)
-	data, err := h.DB.ReadRow(r.Context(), database.TableHoldings, rowKey)
+	data, err := h.Rows.ReadRow(r.Context(), database.TableHoldings, rowKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -1,19 +1,40 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strconv"
 	"time"
 
 	"trading-platform-api-go/database"
 	"trading-platform-api-go/models"
+	"trading-platform-api-go/orderdomain"
+	"trading-platform-api-go/orders"
 )
+
+// orderRepository is orders.BigtableRepository behind OrdersHandler.
+type orderRepository interface {
+	InsertPending(ctx context.Context, req models.OrderCreate, tsMicros int64) error
+	ListActive(ctx context.Context, ticker string, limit int) ([]orders.Row, error)
+	ResolvePendingOrPartial(ctx context.Context, ticker string, tsMicros int64) (rowKey string, data map[string][]byte, err error)
+	ReplaceRow(ctx context.Context, oldKey, newKey string, payload map[string]interface{}) error
+	Read(ctx context.Context, rowKey string) (map[string][]byte, error)
+}
 
 // OrdersHandler handles order endpoints.
 type OrdersHandler struct {
-	DB *database.DB
+	Repo orderRepository
+}
+
+func clampOrderLimit(limit int) int {
+	if limit < 1 {
+		return 1
+	}
+	if limit > 1000 {
+		return 1000
+	}
+	return limit
 }
 
 // CreateOrder handles POST /orders
@@ -23,29 +44,28 @@ func (h *OrdersHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
+	if err := orderdomain.ValidateOrderCreate(req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 
 	timestamp := time.Now().UnixMicro()
-	rowKey := database.CreateRowKey(req.Ticker, "PENDING", timestamp)
-
-	err := h.DB.WriteRow(r.Context(), database.TableOrders, rowKey, map[string]interface{}{
-		"u_id":        req.UserID,
-		"side":        req.Side,
-		"qty":         req.Quantity,
-		"limit_price": req.LimitPrice,
-	})
-	if err != nil {
+	if err := h.Repo.InsertPending(r.Context(), req, timestamp); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
 	writeJSON(w, http.StatusCreated, models.OrderRead{
 		Ticker:     req.Ticker,
-		Status:     "PENDING",
+		Status:     orderdomain.StatusPending,
 		Timestamp:  timestamp,
 		UserID:     req.UserID,
+		AccountID:  req.AccountID,
 		Side:       req.Side,
-		Quantity:    req.Quantity,
+		OrderType:  req.OrderType,
+		Quantity:   req.Quantity,
 		LimitPrice: req.LimitPrice,
+		FilledQty:  0,
 	})
 }
 
@@ -54,42 +74,93 @@ func (h *OrdersHandler) GetActiveOrders(w http.ResponseWriter, r *http.Request) 
 	q := r.URL.Query()
 	ticker := q.Get("ticker")
 	limit := 100
-	if v, err := strconv.Atoi(q.Get("limit")); err == nil && v > 0 {
+	if v, err := strconv.Atoi(q.Get("limit")); err == nil {
 		limit = v
 	}
+	limit = clampOrderLimit(limit)
 
-	var prefix string
-	if ticker != "" {
-		prefix = fmt.Sprintf("%s#PENDING#", ticker)
-	} else {
-		prefix = ""
-	}
-
-	rows, err := h.DB.PrefixScan(r.Context(), database.TableOrders, prefix, limit)
+	rows, err := h.Repo.ListActive(r.Context(), ticker, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	orders := make([]models.OrderRead, 0, len(rows))
+	out := make([]models.OrderRead, 0, len(rows))
 	for _, row := range rows {
-		parts := database.ParseRowKey(row.RowKey)
-		if len(parts) >= 3 && parts[1] == "PENDING" {
-			ts, _ := strconv.ParseInt(parts[2], 10, 64)
-			orders = append(orders, models.OrderRead{
-				Ticker:     parts[0],
-				Status:     parts[1],
-				Timestamp:  ts,
-				UserID:     database.DecodeString(row.Data["u_id"]),
-				Side:       database.DecodeString(row.Data["side"]),
-				Quantity:   database.DecodeFloat(row.Data["qty"]),
-				LimitPrice: database.DecodeFloat(row.Data["limit_price"]),
-			})
-		}
+		out = append(out, orders.ReadModel(row.RowKey, row.Data))
 	}
 
 	writeJSON(w, http.StatusOK, models.ActiveOrdersList{
-		Orders: orders,
-		Total:  len(orders),
+		Orders: out,
+		Total:  len(out),
 	})
+}
+
+// PatchOrderStatus handles PATCH /orders/{ticker}/{timestamp}/status
+func (h *OrdersHandler) PatchOrderStatus(w http.ResponseWriter, r *http.Request) {
+	ticker := r.PathValue("ticker")
+	tsStr := r.PathValue("timestamp")
+	if ticker == "" || tsStr == "" {
+		writeError(w, http.StatusBadRequest, "ticker and timestamp are required")
+		return
+	}
+	ts, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil || ts <= 0 {
+		writeError(w, http.StatusBadRequest, "timestamp must be a positive integer")
+		return
+	}
+
+	var req models.OrderStatusPatch
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	ctx := r.Context()
+	oldKey, data, err := h.Repo.ResolvePendingOrPartial(ctx, ticker, ts)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if data == nil {
+		writeError(w, http.StatusNotFound, "Order not found")
+		return
+	}
+
+	parts := database.ParseRowKey(oldKey)
+	if len(parts) < 3 {
+		writeError(w, http.StatusInternalServerError, "Invalid order row key")
+		return
+	}
+	currentStatus := parts[1]
+	qty := database.DecodeFloat(data[orderdomain.ColQty])
+	storedFilled := database.DecodeFloat(data[orderdomain.ColFilledQty])
+
+	if msg := orderdomain.PatchTransitionMessage(currentStatus, req.NewStatus, qty, storedFilled, req.FilledQty); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
+		return
+	}
+
+	newKey := database.CreateRowKey(ticker, req.NewStatus, ts)
+	writeData := orderdomain.RowWritePayload(orderdomain.OrderCells{
+		UserID:     database.DecodeString(data[orderdomain.ColUserID]),
+		AccountID:  database.DecodeString(data[orderdomain.ColAccountID]),
+		Side:       database.DecodeString(data[orderdomain.ColSide]),
+		OrderType:  database.DecodeString(data[orderdomain.ColOrderType]),
+		Qty:        qty,
+		LimitPrice: database.DecodeFloat(data[orderdomain.ColLimitPrice]),
+		FilledQty:  req.FilledQty,
+	})
+
+	if err := h.Repo.ReplaceRow(ctx, oldKey, newKey, writeData); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	readBack, err := h.Repo.Read(ctx, newKey)
+	if err != nil || readBack == nil {
+		writeError(w, http.StatusInternalServerError, "failed to read updated order")
+		return
+	}
+	writeJSON(w, http.StatusOK, orders.ReadModel(newKey, readBack))
 }

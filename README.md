@@ -1,21 +1,24 @@
 # Trading Platform API
 
-A high-performance trading platform API built with FastAPI, Cloud SQL (PostgreSQL), and Bigtable.
+A trading platform API built with FastAPI, Cloud SQL (PostgreSQL), and Bigtable. This repository also includes a Go implementation under `api-go/`.
 
 ## For Other Teams: Using This API
 
 ### Quick Start (Local Development)
 
-The API runs in local development mode by default, using SQLite and in-memory storage instead of GCP services.
+Local mode uses SQLite for relational data and an in-memory Bigtable mock. It is **not** the process default in code: you need `USE_LOCAL_DB=true` in the environment. The simplest way is to copy the example env file before running anything.
 
 ```bash
-# Clone and enter the api directory
 cd api
 
-# Install dependencies
+# Local mode and other settings (see .env.example)
+cp .env.example .env
+
+# Install dependencies (add --all-extras if you will run tests)
 uv sync
 
-# Seed the database with test data
+# Optional: seed with explicit counts. On first startup the app also auto-seeds
+# the in-memory Bigtable when local mode is on and storage is empty.
 uv run python seed.py
 
 # Start the server
@@ -26,15 +29,14 @@ Open http://localhost:8000/docs for interactive API documentation.
 
 ### Quick Start (Docker)
 
-To run the API using Docker:
+From the `api/` directory, Compose builds and runs the service. **`docker-compose.yml` sets `USE_LOCAL_DB=false`**, so the container expects reachable Cloud SQL and Bigtable configuration in `.env`, not the local mock.
 
 ```bash
-# Build and start the service
-docker-compose up -d --build
+cd api
+docker compose up -d --build
 ```
 
 The API will be available at http://localhost:8000/docs.
-
 
 ---
 
@@ -44,34 +46,36 @@ The API will be available at http://localhost:8000/docs.
 
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) package manager
-- [ruff](https://docs.astral.sh/ruff/) linter (included in dev dependencies)
+
+Dev tools such as [ruff](https://docs.astral.sh/ruff/) and pytest are installed via optional dependencies; use `uv run` so the project virtual environment is used.
 
 ### Setup
 
 ```bash
-# Clone the repository
 git clone <repo-url>
 cd 413-database-system/api
 
-# Install all dependencies (including dev)
 uv sync --all-extras
-
-# Copy environment template
 cp .env.example .env
 ```
 
 ### Development Workflow
 
 ```bash
-# Start development server with hot reload
 uv run uvicorn main:app --reload --port 8000
 
-# Format code
-ruff format .
+uv run ruff format .
+uv run ruff check .
 
-# Lint code
-ruff check .
-
-# Run tests
 uv run pytest
 ```
+
+### Go API (`api-go/`)
+
+```bash
+cd api-go
+go test ./...
+go run .
+```
+
+Adjust port and config in `api-go` as needed for your environment.

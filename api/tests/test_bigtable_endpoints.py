@@ -1,6 +1,4 @@
-"""Unit tests for Bigtable-backed endpoints (market data, orders, holdings, transactions)."""
-
-import pytest
+"""Unit tests for Bigtable-backed market data, orders, holdings, and transactions."""
 
 
 class TestMarketDataEndpoints:
@@ -57,7 +55,9 @@ class TestOrderEndpoints:
             json={
                 "ticker": "AAPL",
                 "user_id": "user123",
+                "account_id": "2000000000",
                 "side": "BUY",
+                "order_type": "LIMIT",
                 "quantity": 10.0,
                 "limit_price": 150.00,
             },
@@ -68,6 +68,9 @@ class TestOrderEndpoints:
         assert data["ticker"] == "AAPL"
         assert data["side"] == "BUY"
         assert data["status"] == "PENDING"
+        assert data["account_id"] == "2000000000"
+        assert data["order_type"] == "LIMIT"
+        assert data["filled_qty"] == 0.0
 
     def test_create_order_invalid_side(self, client):
         """Test order with invalid side returns 422."""
@@ -76,7 +79,9 @@ class TestOrderEndpoints:
             json={
                 "ticker": "AAPL",
                 "user_id": "user123",
+                "account_id": "2000000000",
                 "side": "INVALID",
+                "order_type": "LIMIT",
                 "quantity": 10.0,
                 "limit_price": 150.00,
             },
@@ -93,7 +98,9 @@ class TestOrderEndpoints:
                 json={
                     "ticker": "AAPL",
                     "user_id": f"user{i}",
+                    "account_id": str(2000000000 + i),
                     "side": "BUY",
+                    "order_type": "LIMIT",
                     "quantity": 10.0,
                     "limit_price": 150.00 + i,
                 },
@@ -104,6 +111,85 @@ class TestOrderEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert len(data["orders"]) == 3
+
+    def test_market_order_zero_limit(self, client):
+        r = client.post(
+            "/orders",
+            json={
+                "ticker": "MSFT",
+                "user_id": "u1",
+                "account_id": "a1",
+                "side": "SELL",
+                "order_type": "MARKET",
+                "quantity": 2.0,
+                "limit_price": 0.0,
+            },
+        )
+        assert r.status_code == 201
+
+    def test_patch_order_partial_and_full(self, client):
+        create = client.post(
+            "/orders",
+            json={
+                "ticker": "NVDA",
+                "user_id": "u1",
+                "account_id": "acc1",
+                "side": "BUY",
+                "order_type": "LIMIT",
+                "quantity": 10.0,
+                "limit_price": 100.0,
+            },
+        )
+        assert create.status_code == 201
+        ts = create.json()["timestamp"]
+        p1 = client.patch(
+            f"/orders/NVDA/{ts}/status",
+            json={"new_status": "PARTIALLY_FILLED", "filled_qty": 4.0},
+        )
+        assert p1.status_code == 200
+        assert p1.json()["status"] == "PARTIALLY_FILLED"
+        assert p1.json()["filled_qty"] == 4.0
+        active = client.get("/orders/active?ticker=NVDA")
+        assert len(active.json()["orders"]) == 1
+        p2 = client.patch(
+            f"/orders/NVDA/{ts}/status",
+            json={"new_status": "FILLED", "filled_qty": 10.0},
+        )
+        assert p2.status_code == 200
+        assert p2.json()["status"] == "FILLED"
+        active2 = client.get("/orders/active?ticker=NVDA")
+        assert len(active2.json()["orders"]) == 0
+
+    def test_patch_order_not_found(self, client):
+        r = client.patch(
+            "/orders/ZZZ/1700000000000000/status",
+            json={"new_status": "FILLED", "filled_qty": 1.0},
+        )
+        assert r.status_code == 404
+
+    def test_patch_order_filled_qty_regress(self, client):
+        create = client.post(
+            "/orders",
+            json={
+                "ticker": "Y",
+                "user_id": "u",
+                "account_id": "a",
+                "side": "BUY",
+                "order_type": "LIMIT",
+                "quantity": 10.0,
+                "limit_price": 1.0,
+            },
+        )
+        ts = create.json()["timestamp"]
+        client.patch(
+            f"/orders/Y/{ts}/status",
+            json={"new_status": "PARTIALLY_FILLED", "filled_qty": 6.0},
+        )
+        r = client.patch(
+            f"/orders/Y/{ts}/status",
+            json={"new_status": "PARTIALLY_FILLED", "filled_qty": 3.0},
+        )
+        assert r.status_code == 400
 
 
 class TestHoldingsEndpoints:

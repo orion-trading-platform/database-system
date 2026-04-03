@@ -13,7 +13,7 @@ import (
 
 // TransactionsHandler handles transaction endpoints.
 type TransactionsHandler struct {
-	DB *database.DB
+	Rows bigtableRows
 }
 
 // CreateTransaction handles POST /transactions
@@ -29,7 +29,7 @@ func (h *TransactionsHandler) CreateTransaction(w http.ResponseWriter, r *http.R
 
 	rowKey := database.CreateRowKey(req.AccountID, revTS)
 
-	err := h.DB.WriteRow(r.Context(), database.TableTransactions, rowKey, map[string]interface{}{
+	err := h.Rows.WriteRow(r.Context(), database.TableTransactions, rowKey, map[string]interface{}{
 		"type":   req.Type,
 		"amount": req.Amount,
 		"t_id":   req.TransactionID,
@@ -63,7 +63,7 @@ func (h *TransactionsHandler) GetTransactions(w http.ResponseWriter, r *http.Req
 	}
 
 	prefix := fmt.Sprintf("%s#", accountID)
-	rows, err := h.DB.PrefixScan(r.Context(), database.TableTransactions, prefix, limit)
+	rows, err := h.Rows.PrefixScan(r.Context(), database.TableTransactions, prefix, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

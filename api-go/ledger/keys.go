@@ -13,12 +13,12 @@ func SaltPrefix(accountID string) string {
 	return fmt.Sprintf("%x", h[:2])
 }
 
-// SummaryRowKey builds the row key for a precomputed summary (UTC dates YYYY-MM-DD).
+// SummaryRowKey builds the row key for a precomputed summary using UTC dates YYYY-MM-DD.
 func SummaryRowKey(accountID, startDate, endDate string) string {
 	return strings.Join([]string{"S", SaltPrefix(accountID), accountID, startDate, endDate}, "#")
 }
 
-// ActivityRowKey builds the primary row key for one activity (reverseTS for newest-first order).
+// ActivityRowKey builds the primary row key; reverseTS sorts newest activity first.
 func ActivityRowKey(accountID string, reverseTS int64, activityID string) string {
 	return fmt.Sprintf("L#%s#%s#%020d#%s", SaltPrefix(accountID), accountID, reverseTS, activityID)
 }

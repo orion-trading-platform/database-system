@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from faker import Faker
 
 from database import bigtable as bt
+from orderdomain import OrderSide, OrderStatus, OrderType, order_row_payload
 
 fake = Faker()
 Faker.seed(42)  # Reproducible data
@@ -23,12 +24,12 @@ random.seed(42)
 # Stock sectors for realistic tickers
 SECTORS = ["Technology", "Financial", "Healthcare", "Consumer", "Energy", "Industrial"]
 
-# Reference time for deterministic timestamps (March 31, 2026)
+# Reference time for deterministic timestamps: 2026-03-31.
 REF_TIME = datetime(2026, 3, 31, 12, 0, 0, tzinfo=UTC)
 
 
 def generate_ticker_symbol() -> str:
-    """Generate a random ticker symbol (3-4 uppercase letters)."""
+    """Generate a random ticker symbol with 3 to 4 uppercase letters."""
     length = random.choice([3, 4])
     return "".join(random.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ", k=length))
 
@@ -47,7 +48,7 @@ def seed_ledger(account_ids: list[int], active_symbols: list[str]):
     """Seed the Ledger table with deterministic data."""
     print("Seeding Ledger database...")
 
-    # Constants for column names (matching routers/ledger.py)
+    # Column names aligned with routers/ledger.py.
     COL_TS = "ts_iso"
     COL_LEDGER_TYPE = "ledger_type"
     COL_SUBTYPE = "subtype"
@@ -255,22 +256,76 @@ def seed_bigtable(num_users: int = 10, num_tickers: int = 20, clear: bool = Fals
 
     # --- Orders ---
     order_count = 0
+    partial_count = 0
+    filled_count = 0
     for i in range(20):
+        ui = i % len(user_ids) if user_ids else 0
+        uid = user_ids[ui]
+        accid = str(account_ids[ui])
         symbol = random.choice(active_symbols) if active_symbols else "AAPL"
         order_ts = ref_ts_us - (i * 1000 * 1000)
-        row_key = bt.create_row_key(symbol, "PENDING", order_ts)
+        ot = OrderType.LIMIT if i % 2 == 0 else OrderType.MARKET
+        limit_px = (
+            round(random.uniform(50, 400), 2) if ot == OrderType.LIMIT else 0.0
+        )
+        row_key = bt.create_row_key(symbol, OrderStatus.PENDING, order_ts)
         bt.write_row(
             bt.TABLE_ORDERS,
             row_key,
-            {
-                "u_id": str(random.choice(user_ids)),
-                "side": random.choice(["BUY", "SELL"]),
-                "qty": float(random.randint(1, 100)),
-                "limit_price": round(random.uniform(50, 400), 2),
-            },
+            order_row_payload(
+                user_id=str(uid),
+                account_id=accid,
+                side=random.choice([OrderSide.BUY, OrderSide.SELL]),
+                order_type=ot,
+                quantity=float(random.randint(1, 100)),
+                limit_price=limit_px,
+                filled_qty=0.0,
+            ),
         )
         order_count += 1
-    print(f"  Created {order_count} orders")
+
+    sym_pf = active_symbols[0] if active_symbols else "AAPL"
+    ts_pf = ref_ts_us - (25 * 1000 * 1000)
+    acc0 = str(account_ids[0])
+    uid0 = user_ids[0]
+    qty_pf = 50.0
+    row_pf = bt.create_row_key(sym_pf, OrderStatus.PARTIALLY_FILLED, ts_pf)
+    bt.write_row(
+        bt.TABLE_ORDERS,
+        row_pf,
+        order_row_payload(
+            user_id=str(uid0),
+            account_id=acc0,
+            side=OrderSide.BUY,
+            order_type=OrderType.LIMIT,
+            quantity=qty_pf,
+            limit_price=round(random.uniform(50, 400), 2),
+            filled_qty=20.0,
+        ),
+    )
+    partial_count += 1
+
+    ts_fd = ref_ts_us - (26 * 1000 * 1000)
+    qty_fd = 10.0
+    row_fd = bt.create_row_key(sym_pf, OrderStatus.FILLED, ts_fd)
+    bt.write_row(
+        bt.TABLE_ORDERS,
+        row_fd,
+        order_row_payload(
+            user_id=str(uid0),
+            account_id=acc0,
+            side=OrderSide.SELL,
+            order_type=OrderType.LIMIT,
+            quantity=qty_fd,
+            limit_price=round(random.uniform(50, 400), 2),
+            filled_qty=qty_fd,
+        ),
+    )
+    filled_count += 1
+    print(
+        f"  Created {order_count} pending/market orders, "
+        f"{partial_count} partially filled, {filled_count} filled"
+    )
 
     # --- Holdings ---
     holding_count = 0

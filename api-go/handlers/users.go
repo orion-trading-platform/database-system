@@ -14,7 +14,7 @@ import (
 
 // UsersHandler handles user endpoints.
 type UsersHandler struct {
-	DB *database.DB
+	Rows bigtableRows
 }
 
 func hashPassword(password string) string {
@@ -32,7 +32,7 @@ func (h *UsersHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 
 	// Check if email already exists
 	emailKey := fmt.Sprintf("user_email#%s", req.Email)
-	existing, err := h.DB.ReadRow(r.Context(), database.TableUsers, emailKey)
+	existing, err := h.Rows.ReadRow(r.Context(), database.TableUsers, emailKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -46,7 +46,7 @@ func (h *UsersHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	createdAt := userID
 
 	userKey := database.CreateRowKey("user", userID)
-	err = h.DB.WriteRow(r.Context(), database.TableUsers, userKey, map[string]interface{}{
+	err = h.Rows.WriteRow(r.Context(), database.TableUsers, userKey, map[string]interface{}{
 		"email":         req.Email,
 		"password_hash": hashPassword(req.Password),
 		"created_at":    createdAt,
@@ -57,7 +57,7 @@ func (h *UsersHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Write email index
-	err = h.DB.WriteRow(r.Context(), database.TableUsers, emailKey, map[string]interface{}{
+	err = h.Rows.WriteRow(r.Context(), database.TableUsers, emailKey, map[string]interface{}{
 		"user_id": userID,
 	})
 	if err != nil {
@@ -81,7 +81,7 @@ func (h *UsersHandler) GetUser(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Treat as email lookup
 		emailKey := fmt.Sprintf("user_email#%s", userIDStr)
-		indexData, err := h.DB.ReadRow(r.Context(), database.TableUsers, emailKey)
+		indexData, err := h.Rows.ReadRow(r.Context(), database.TableUsers, emailKey)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -94,7 +94,7 @@ func (h *UsersHandler) GetUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userKey := database.CreateRowKey("user", uid)
-	data, err := h.DB.ReadRow(r.Context(), database.TableUsers, userKey)
+	data, err := h.Rows.ReadRow(r.Context(), database.TableUsers, userKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

@@ -30,7 +30,7 @@ func seedActivity(t *testing.T, db *database.DB, account string, ts time.Time, i
 func TestGetSummary_MissingRow_IsZero(t *testing.T) {
 	db, _ := database.New(context.Background(), "", "", true)
 	repo := &Repository{DB: db}
-	svc := &Service{Repo: repo}
+	svc := &Service{Store: repo}
 
 	s, err := svc.GetSummary(context.Background(), "a1", "2025-01-01", "2025-01-07")
 	if err != nil {
@@ -44,7 +44,7 @@ func TestGetSummary_MissingRow_IsZero(t *testing.T) {
 func TestGetSummary_MaterializedRow(t *testing.T) {
 	db, _ := database.New(context.Background(), "", "", true)
 	repo := &Repository{DB: db}
-	svc := &Service{Repo: repo}
+	svc := &Service{Store: repo}
 
 	want := models.LedgerSummary{
 		NetPL:        10.5,
@@ -68,7 +68,7 @@ func TestGetSummary_MaterializedRow(t *testing.T) {
 
 func TestListActivity_FilterSortPaginate(t *testing.T) {
 	db, _ := database.New(context.Background(), "", "", true)
-	svc := &Service{Repo: &Repository{DB: db}}
+	svc := &Service{Store: &Repository{DB: db}}
 	account := "acct-1"
 	sym := "AAPL"
 	t1 := time.Date(2025, 1, 10, 12, 0, 0, 0, time.UTC)
@@ -121,7 +121,7 @@ func TestListActivity_FilterSortPaginate(t *testing.T) {
 
 func TestGetActivityDetail_IndexHop(t *testing.T) {
 	db, _ := database.New(context.Background(), "", "", true)
-	svc := &Service{Repo: &Repository{DB: db}}
+	svc := &Service{Store: &Repository{DB: db}}
 	account := "acct-2"
 	ts := time.Date(2025, 2, 1, 15, 0, 0, 0, time.UTC)
 	qty := 10.0
@@ -157,7 +157,7 @@ func TestGetActivityDetail_IndexHop(t *testing.T) {
 
 func TestGetActivityDetail_NotFound(t *testing.T) {
 	db, _ := database.New(context.Background(), "", "", true)
-	svc := &Service{Repo: &Repository{DB: db}}
+	svc := &Service{Store: &Repository{DB: db}}
 	_, ok, err := svc.GetActivityDetail(context.Background(), "missing")
 	if err != nil || ok {
 		t.Fatalf("expected not found, ok=%v err=%v", ok, err)
@@ -166,7 +166,7 @@ func TestGetActivityDetail_NotFound(t *testing.T) {
 
 func TestGetActivityDetail_OrphanIndex(t *testing.T) {
 	db, _ := database.New(context.Background(), "", "", true)
-	svc := &Service{Repo: &Repository{DB: db}}
+	svc := &Service{Store: &Repository{DB: db}}
 	ctx := context.Background()
 	fakePK := "L#0000#z#00000000000000008888#x"
 	if err := db.WriteRowRaw(ctx, database.TableLedger, ActivityIndexRowKey("orph"), map[string][]byte{
@@ -182,7 +182,7 @@ func TestGetActivityDetail_OrphanIndex(t *testing.T) {
 
 func TestListActivity_ExcludesOutsideDateWindow(t *testing.T) {
 	db, _ := database.New(context.Background(), "", "", true)
-	svc := &Service{Repo: &Repository{DB: db}}
+	svc := &Service{Store: &Repository{DB: db}}
 	account := "win"
 	in := time.Date(2025, 1, 15, 12, 0, 0, 0, time.UTC)
 	out := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
@@ -203,7 +203,7 @@ func TestListActivity_ExcludesOutsideDateWindow(t *testing.T) {
 
 func TestListActivity_StatusFilter(t *testing.T) {
 	db, _ := database.New(context.Background(), "", "", true)
-	svc := &Service{Repo: &Repository{DB: db}}
+	svc := &Service{Store: &Repository{DB: db}}
 	account := "sf"
 	ts := time.Date(2025, 2, 1, 12, 0, 0, 0, time.UTC)
 	seedActivity(t, db, account, ts, "a", "T", "OPEN", nil)
@@ -218,5 +218,39 @@ func TestListActivity_StatusFilter(t *testing.T) {
 	}
 	if page.TotalItems != 1 || page.Items[0].ID != "b" {
 		t.Fatalf("got %+v", page.Items)
+	}
+}
+
+type fakeLedgerStore struct {
+	summary     map[string][]byte
+	activities  []Row
+	resolvePK   string
+	activityRow map[string][]byte
+}
+
+func (f *fakeLedgerStore) GetSummary(_ context.Context, _, _, _ string) (map[string][]byte, error) {
+	return f.summary, nil
+}
+
+func (f *fakeLedgerStore) ListActivityRows(_ context.Context, _ string) ([]Row, error) {
+	return f.activities, nil
+}
+
+func (f *fakeLedgerStore) ResolveActivityPrimaryKey(_ context.Context, _ string) (string, error) {
+	return f.resolvePK, nil
+}
+
+func (f *fakeLedgerStore) ReadActivityRow(_ context.Context, _ string) (map[string][]byte, error) {
+	return f.activityRow, nil
+}
+
+func TestService_GetSummary_EmptyStore(t *testing.T) {
+	svc := &Service{Store: &fakeLedgerStore{}}
+	sum, err := svc.GetSummary(context.Background(), "acct", "2025-01-01", "2025-01-07")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.NetPL != 0 || sum.BuyingPower != 0 {
+		t.Fatalf("nil summary map should decode zeros, got %+v", sum)
 	}
 }

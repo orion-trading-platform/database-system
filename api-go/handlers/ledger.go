@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"time"
@@ -8,11 +9,19 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"trading-platform-api-go/ledger"
+	"trading-platform-api-go/models"
 )
+
+// ledgerHTTPService is *ledger.Service as used by LedgerHandler.
+type ledgerHTTPService interface {
+	GetSummary(ctx context.Context, accountID, startDate, endDate string) (models.LedgerSummary, error)
+	ListActivity(ctx context.Context, q ledger.ListActivityQuery) (models.ActivityPage, error)
+	GetActivityDetail(ctx context.Context, activityID string) (models.ActivityDetail, bool, error)
+}
 
 // LedgerHandler serves the account ledger HTTP API.
 type LedgerHandler struct {
-	Svc *ledger.Service
+	Svc ledgerHTTPService
 }
 
 const dateLayout = "2006-01-02"

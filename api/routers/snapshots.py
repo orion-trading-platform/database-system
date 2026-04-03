@@ -10,7 +10,6 @@ from database.bigtable import (
     TABLE_SNAPSHOTS,
     TABLE_TICKERS,
     decode_float,
-    decode_string,
     prefix_scan,
     read_row,
     write_row,

@@ -25,23 +25,44 @@ class TestTradingFlow:
         assert get_watchlist.status_code == 200
         assert len(get_watchlist.json()["items"]) == 1
 
-        # 5. Place an order
+        # 5. Place an order; TSTX avoids collision with seeded AAPL orders.
         order_response = client.post(
             "/orders",
             json={
-                "ticker": "AAPL",
+                "ticker": "TSTX",
                 "user_id": str(user_id),
+                "account_id": "integration-acc-1",
                 "side": "BUY",
+                "order_type": "LIMIT",
                 "quantity": 10.0,
                 "limit_price": 150.00,
             },
         )
         assert order_response.status_code == 201
+        order_ts = order_response.json()["timestamp"]
 
         # 6. Verify order is in active orders
-        active_orders = client.get("/orders/active?ticker=AAPL")
+        active_orders = client.get("/orders/active?ticker=TSTX")
         assert active_orders.status_code == 200
         assert len(active_orders.json()["orders"]) >= 1
+
+        patch_pf = client.patch(
+            f"/orders/TSTX/{order_ts}/status",
+            json={"new_status": "PARTIALLY_FILLED", "filled_qty": 3.0},
+        )
+        assert patch_pf.status_code == 200
+        active2 = client.get("/orders/active?ticker=TSTX")
+        assert active2.status_code == 200
+        assert len(active2.json()["orders"]) >= 1
+
+        patch_f = client.patch(
+            f"/orders/TSTX/{order_ts}/status",
+            json={"new_status": "FILLED", "filled_qty": 10.0},
+        )
+        assert patch_f.status_code == 200
+        active3 = client.get("/orders/active?ticker=TSTX")
+        assert active3.status_code == 200
+        assert len(active3.json()["orders"]) == 0
 
     def test_market_data_to_snapshot_flow(self, client, sample_ticker_data):
         """Test flow: ingest market data -> update snapshot -> get top movers."""
@@ -74,7 +95,7 @@ class TestTradingFlow:
         )
         assert snapshot_response.status_code == 200
 
-        # 4. Get snapshots (top movers)
+        # 4. Get snapshots, top movers.
         snapshots = client.get("/snapshots")
         assert snapshots.status_code == 200
         assert len(snapshots.json()["snapshots"]) >= 1
@@ -95,7 +116,7 @@ class TestTradingFlow:
         )
         assert deposit.status_code == 201
 
-        # 2. Execute a trade (update holdings)
+        # 2. Execute a trade and update holdings.
         holding = client.put(
             f"/holdings/{account_id}",
             json={
@@ -136,7 +157,7 @@ class TestSearchAndFilter:
     """Integration tests for search and filter functionality."""
 
     def test_ticker_search(self, client):
-        """Test searching and filtering tickers (Bigtable-backed)."""
+        """Test searching and filtering tickers backed by Bigtable."""
         from database import bigtable as bt
 
         def seed(sym: str, company: str, sector: str) -> None:
@@ -150,21 +171,20 @@ class TestSearchAndFilter:
                 },
             )
 
-        seed("AAPL", "Apple Inc.", "Technology")
-        seed("GOOGL", "Alphabet Inc.", "Technology")
-        seed("JPM", "JPMorgan Chase", "Financial")
+        seed("AX1", "UniqueAppleMarker Inc", "TestSectorZ")
+        seed("AX2", "Other Corp", "TestSectorZ")
+        seed("AX3", "Bank Corp", "FinanceZ")
 
-        # Search by name
-        response = client.get("/tickers?search=Apple")
+        response = client.get("/tickers?search=UniqueAppleMarker")
         assert response.status_code == 200
         assert len(response.json()["tickers"]) == 1
 
-        # Filter by sector
-        response = client.get("/tickers?sector=Technology")
+        response = client.get("/tickers?sector=TestSectorZ")
         assert response.status_code == 200
         assert len(response.json()["tickers"]) == 2
 
-        # Get all
-        response = client.get("/tickers")
-        assert response.status_code == 200
-        assert len(response.json()["tickers"]) == 3
+        for sym in ("AX1", "AX2", "AX3"):
+            r = client.get(f"/tickers?search={sym}")
+            assert r.status_code == 200
+            syms = {t["ticker_symbol"] for t in r.json()["tickers"]}
+            assert sym in syms

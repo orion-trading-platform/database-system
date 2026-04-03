@@ -117,7 +117,7 @@ func TestReverseTimestamp_NoArg(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// CRUD Operations (local mode)
+// CRUD operations in local mode.
 // ---------------------------------------------------------------------------
 
 func TestWriteRowRaw(t *testing.T) {
@@ -277,6 +277,19 @@ func TestPrefixScan_Empty(t *testing.T) {
 	}
 	if len(rows) != 0 {
 		t.Errorf("expected 0 rows, got %d", len(rows))
+	}
+}
+
+func TestPrefixScan_ReturnsPrefixScanRow(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	db.WriteRow(ctx, "T", "p#1", map[string]interface{}{"x": "a"})
+	rows, err := db.PrefixScan(ctx, "T", "p#", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].RowKey != "p#1" {
+		t.Fatalf("got %+v", rows)
 	}
 }
 

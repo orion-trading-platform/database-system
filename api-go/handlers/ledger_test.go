@@ -19,7 +19,7 @@ import (
 func newLedgerTestRouter(t *testing.T) (*chi.Mux, *database.DB) {
 	t.Helper()
 	db := newTestDB(t)
-	svc := &ledger.Service{Repo: &ledger.Repository{DB: db}}
+	svc := &ledger.Service{Store: &ledger.Repository{DB: db}}
 	h := &LedgerHandler{Svc: svc}
 	r := chi.NewRouter()
 	r.Route("/api/ledger", func(r chi.Router) {

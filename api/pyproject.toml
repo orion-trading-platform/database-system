@@ -1,8 +1,11 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "trading-platform-api"
 version = "0.1.0"
 description = "Trading Platform API with Cloud SQL and Bigtable"
-readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.109.0",
@@ -24,6 +27,10 @@ dev = [
     "httpx>=0.26.0",
     "faker>=24.0.0",
 ]
+
+[tool.setuptools]
+packages = ["database", "models", "repositories", "routers"]
+py-modules = ["config", "main", "orderdomain"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

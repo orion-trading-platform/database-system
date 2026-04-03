@@ -1,7 +1,5 @@
 """Unit tests for user endpoints."""
 
-import pytest
-
 
 class TestUserEndpoints:
     """Test cases for /users endpoints."""

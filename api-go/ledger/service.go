@@ -20,12 +20,12 @@ const (
 
 // Service performs ledger reads and in-memory filtering for HTTP handlers.
 type Service struct {
-	Repo *Repository
+	Store Store
 }
 
 // GetSummary returns stored summary metrics; a missing row yields zero values.
 func (s *Service) GetSummary(ctx context.Context, accountID, startDate, endDate string) (models.LedgerSummary, error) {
-	data, err := s.Repo.GetSummary(ctx, accountID, startDate, endDate)
+	data, err := s.Store.GetSummary(ctx, accountID, startDate, endDate)
 	if err != nil {
 		return models.LedgerSummary{}, err
 	}
@@ -50,7 +50,7 @@ type ListActivityQuery struct {
 
 // ListActivity filters, sorts, and paginates activity for the account.
 func (s *Service) ListActivity(ctx context.Context, q ListActivityQuery) (models.ActivityPage, error) {
-	rows, err := s.Repo.ListActivityRows(ctx, q.AccountID)
+	rows, err := s.Store.ListActivityRows(ctx, q.AccountID)
 	if err != nil {
 		return models.ActivityPage{}, err
 	}
@@ -146,14 +146,14 @@ func activityInWindow(a models.ActivityItem, start, end time.Time) bool {
 
 // GetActivityDetail returns one activity by id, or false if not found.
 func (s *Service) GetActivityDetail(ctx context.Context, activityID string) (models.ActivityDetail, bool, error) {
-	pk, err := s.Repo.ResolveActivityPrimaryKey(ctx, activityID)
+	pk, err := s.Store.ResolveActivityPrimaryKey(ctx, activityID)
 	if err != nil {
 		return models.ActivityDetail{}, false, err
 	}
 	if pk == "" {
 		return models.ActivityDetail{}, false, nil
 	}
-	data, err := s.Repo.ReadActivityRow(ctx, pk)
+	data, err := s.Store.ReadActivityRow(ctx, pk)
 	if err != nil {
 		return models.ActivityDetail{}, false, err
 	}
@@ -167,13 +167,13 @@ func (s *Service) GetActivityDetail(ctx context.Context, activityID string) (mod
 	return DecodeActivityDetail(aid, data), true, nil
 }
 
-// WriteMaterializedSummary writes a summary row (tests and offline aggregations).
+// WriteMaterializedSummary writes a summary row for tests and offline aggregations.
 func WriteMaterializedSummary(ctx context.Context, db *database.DB, accountID, startDate, endDate string, summary models.LedgerSummary) error {
 	key := SummaryRowKey(accountID, startDate, endDate)
 	return db.WriteRowRaw(ctx, database.TableLedger, key, EncodedSummaryCells(summary))
 }
 
-// WriteActivityWithIndex writes the activity row and its id index (two separate writes).
+// WriteActivityWithIndex writes the activity row and its id index in two steps.
 func WriteActivityWithIndex(ctx context.Context, db *database.DB, accountID string, reverseTS int64, d models.ActivityDetail) error {
 	if d.ID == "" {
 		return fmt.Errorf("activity id required")

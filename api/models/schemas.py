@@ -49,7 +49,7 @@ class BalanceUpdate(BaseModel):
     """Schema for updating account balance."""
 
     amount: Decimal = Field(
-        ..., description="Amount to add (positive) or subtract (negative)"
+        ..., description="Amount to add as positive or subtract as negative"
     )
     version: int = Field(..., description="Current version for optimistic locking")
 
@@ -147,7 +147,7 @@ class MarketSnapshotList(BaseModel):
 
 
 # =============================================================================
-# MarketData Schemas (Bigtable)
+# MarketData schemas; Bigtable.
 # =============================================================================
 
 
@@ -174,8 +174,8 @@ class MarketHistoryQuery(BaseModel):
     """Schema for querying market history."""
 
     ticker: str = Field(..., max_length=10)
-    start_ts: int | None = Field(None, description="Start timestamp (microseconds)")
-    end_ts: int | None = Field(None, description="End timestamp (microseconds)")
+    start_ts: int | None = Field(None, description="Start timestamp in microseconds")
+    end_ts: int | None = Field(None, description="End timestamp in microseconds")
     limit: int = Field(100, ge=1, le=1000)
 
 
@@ -187,7 +187,7 @@ class MarketHistoryRead(BaseModel):
 
 
 # =============================================================================
-# Order Schemas (Bigtable)
+# Order schemas; Bigtable.
 # =============================================================================
 
 
@@ -196,9 +196,11 @@ class OrderCreate(BaseModel):
 
     ticker: str = Field(..., max_length=10)
     user_id: str
+    account_id: str = Field(..., min_length=1)
     side: str = Field(..., pattern="^(BUY|SELL)$")
+    order_type: str = Field(..., pattern="^(MARKET|LIMIT)$")
     quantity: float = Field(..., gt=0)
-    limit_price: float = Field(..., gt=0)
+    limit_price: float = Field(..., ge=0)
 
 
 class OrderRead(BaseModel):
@@ -208,9 +210,19 @@ class OrderRead(BaseModel):
     status: str
     timestamp: int
     user_id: str
+    account_id: str
     side: str
+    order_type: str
     quantity: float
     limit_price: float
+    filled_qty: float
+
+
+class OrderStatusPatch(BaseModel):
+    """Body for PATCH order status."""
+
+    new_status: str = Field(..., pattern="^(PARTIALLY_FILLED|FILLED)$")
+    filled_qty: float = Field(..., gt=0)
 
 
 class ActiveOrdersQuery(BaseModel):
@@ -256,7 +268,7 @@ class PortfolioRead(BaseModel):
 
 
 # =============================================================================
-# Transaction Schemas (Bigtable)
+# Transaction schemas; Bigtable.
 # =============================================================================
 
 
@@ -283,8 +295,8 @@ class TransactionQuery(BaseModel):
     """Schema for querying transactions."""
 
     account_id: str
-    start_ts: int | None = Field(None, description="Start timestamp (microseconds)")
-    end_ts: int | None = Field(None, description="End timestamp (microseconds)")
+    start_ts: int | None = Field(None, description="Start timestamp in microseconds")
+    end_ts: int | None = Field(None, description="End timestamp in microseconds")
     limit: int = Field(100, ge=1, le=1000)
 
 
@@ -320,7 +332,7 @@ class ActivityItem(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     id: str
-    timestamp: str = Field(..., description="Event time (RFC3339).")
+    timestamp: str = Field(..., description="Event time as RFC3339.")
     type: str
     subtype: str | None = None
     symbol: str | None = None

@@ -12,6 +12,7 @@ import (
 	"trading-platform-api-go/database"
 	"trading-platform-api-go/handlers"
 	"trading-platform-api-go/ledger"
+	"trading-platform-api-go/orders"
 )
 
 func main() {
@@ -59,54 +60,56 @@ func main() {
 	})
 
 	// Users
-	usersH := &handlers.UsersHandler{DB: db}
+	usersH := &handlers.UsersHandler{Rows: db}
 	r.Post("/users", usersH.CreateUser)
 	r.Get("/users/{user_id}", usersH.GetUser)
 
 	// Accounts
-	accountsH := &handlers.AccountsHandler{DB: db}
+	accountsH := &handlers.AccountsHandler{Rows: db}
 	r.Get("/accounts/{account_id}/balance", accountsH.GetBalance)
 	r.Patch("/accounts/{account_id}/balance", accountsH.UpdateBalance)
 
 	// Tickers
-	tickersH := &handlers.TickersHandler{DB: db}
+	tickersH := &handlers.TickersHandler{Rows: db}
 	r.Get("/tickers", tickersH.ListTickers)
 
 	// Watchlists
-	watchlistsH := &handlers.WatchlistsHandler{DB: db}
+	watchlistsH := &handlers.WatchlistsHandler{Rows: db}
 	r.Get("/watchlists/{u_id}", watchlistsH.GetWatchlist)
 	r.Post("/watchlists/{u_id}", watchlistsH.AddToWatchlist)
 	r.Delete("/watchlists/{u_id}/{ticker}", watchlistsH.RemoveFromWatchlist)
 
 	// Snapshots
-	snapshotsH := &handlers.SnapshotsHandler{DB: db}
+	snapshotsH := &handlers.SnapshotsHandler{Rows: db}
 	r.Get("/snapshots", snapshotsH.GetSnapshots)
 	r.Put("/snapshots", snapshotsH.UpdateSnapshot)
 
 	// Market Data
-	marketDataH := &handlers.MarketDataHandler{DB: db}
+	marketDataH := &handlers.MarketDataHandler{Rows: db}
 	r.Post("/market-data/ticks", marketDataH.CreateTick)
 	r.Get("/market-data/history", marketDataH.GetHistory)
 
 	// Orders
-	ordersH := &handlers.OrdersHandler{DB: db}
+	orderRepo := orders.NewRepository(db)
+	ordersH := &handlers.OrdersHandler{Repo: orderRepo}
 	r.Post("/orders", ordersH.CreateOrder)
 	r.Get("/orders/active", ordersH.GetActiveOrders)
+	r.Patch("/orders/{ticker}/{timestamp}/status", ordersH.PatchOrderStatus)
 
 	// Holdings
-	holdingsH := &handlers.HoldingsHandler{DB: db}
+	holdingsH := &handlers.HoldingsHandler{Rows: db}
 	r.Get("/holdings/{acc_id}", holdingsH.GetHoldings)
 	r.Put("/holdings/{acc_id}", holdingsH.UpdateHolding)
 	r.Get("/holdings/{acc_id}/{ticker}", holdingsH.GetHolding)
 
 	// Transactions
-	transactionsH := &handlers.TransactionsHandler{DB: db}
+	transactionsH := &handlers.TransactionsHandler{Rows: db}
 	r.Post("/transactions", transactionsH.CreateTransaction)
 	r.Get("/transactions", transactionsH.GetTransactions)
 
 	// Ledger API
 	ledgerRepo := &ledger.Repository{DB: db}
-	ledgerSvc := &ledger.Service{Repo: ledgerRepo}
+	ledgerSvc := &ledger.Service{Store: ledgerRepo}
 	ledgerH := &handlers.LedgerHandler{Svc: ledgerSvc}
 	r.Route("/api/ledger", func(r chi.Router) {
 		r.Get("/summary", ledgerH.GetSummary)

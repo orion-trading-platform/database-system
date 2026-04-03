@@ -15,7 +15,7 @@ import (
 
 // SnapshotsHandler handles market snapshot endpoints.
 type SnapshotsHandler struct {
-	DB *database.DB
+	Rows bigtableRows
 }
 
 // GetSnapshots handles GET /snapshots
@@ -38,7 +38,7 @@ func (h *SnapshotsHandler) GetSnapshots(w http.ResponseWriter, r *http.Request) 
 		offset = v
 	}
 
-	rows, err := h.DB.PrefixScan(r.Context(), database.TableSnapshots, "snapshot#", 10000)
+	rows, err := h.Rows.PrefixScan(r.Context(), database.TableSnapshots, "snapshot#", 10000)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -125,7 +125,7 @@ func (h *SnapshotsHandler) UpdateSnapshot(w http.ResponseWriter, r *http.Request
 
 	// Verify ticker exists
 	tickerKey := fmt.Sprintf("ticker#%s", req.TickerSymbol)
-	tickerData, err := h.DB.ReadRow(r.Context(), database.TableTickers, tickerKey)
+	tickerData, err := h.Rows.ReadRow(r.Context(), database.TableTickers, tickerKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -142,7 +142,7 @@ func (h *SnapshotsHandler) UpdateSnapshot(w http.ResponseWriter, r *http.Request
 	}
 
 	snapshotKey := fmt.Sprintf("snapshot#%s", req.TickerSymbol)
-	err = h.DB.WriteRow(r.Context(), database.TableSnapshots, snapshotKey, map[string]interface{}{
+	err = h.Rows.WriteRow(r.Context(), database.TableSnapshots, snapshotKey, map[string]interface{}{
 		"price":            req.Price,
 		"daily_change_pct": dailyChange,
 		"last_updated":     nowUs,

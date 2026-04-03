@@ -118,7 +118,9 @@ type MarketHistoryRead struct {
 type OrderCreate struct {
 	Ticker     string  `json:"ticker"`
 	UserID     string  `json:"user_id"`
+	AccountID  string  `json:"account_id"`
 	Side       string  `json:"side"`
+	OrderType  string  `json:"order_type"`
 	Quantity   float64 `json:"quantity"`
 	LimitPrice float64 `json:"limit_price"`
 }
@@ -128,9 +130,17 @@ type OrderRead struct {
 	Status     string  `json:"status"`
 	Timestamp  int64   `json:"timestamp"`
 	UserID     string  `json:"user_id"`
+	AccountID  string  `json:"account_id"`
 	Side       string  `json:"side"`
+	OrderType  string  `json:"order_type"`
 	Quantity   float64 `json:"quantity"`
 	LimitPrice float64 `json:"limit_price"`
+	FilledQty  float64 `json:"filled_qty"`
+}
+
+type OrderStatusPatch struct {
+	NewStatus string  `json:"new_status"`
+	FilledQty float64 `json:"filled_qty"`
 }
 
 type ActiveOrdersList struct {
@@ -185,7 +195,7 @@ type TransactionList struct {
 }
 
 // ===========================================================================
-// Ledger API (JSON keys match client contracts)
+// Ledger API: JSON keys follow client contracts.
 // ===========================================================================
 
 // LedgerSummary is P&L and cash metrics for a date range.

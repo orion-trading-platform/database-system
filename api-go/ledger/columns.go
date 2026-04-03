@@ -1,6 +1,6 @@
 package ledger
 
-// Bigtable column qualifiers (family cf_data) for the Ledger table.
+// Bigtable cf_data column qualifiers for the Ledger table.
 const (
 	ColPK            = "pk"
 	ColTimestamp     = "ts_iso"
