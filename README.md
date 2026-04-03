@@ -2,7 +2,7 @@
 
 Backend for a trading platform: **Go** in `api-go/` is intended for **deployment** against GCP Bigtable. **FastAPI** in `api/` drives **local development**, **pytest**, Scalar docs, and an **in-memory Bigtable mock** so you can work without GCP.
 
-**Architecture overview:** [api/docs/architecture.md](api/docs/architecture.md)
+**Architecture overview:** [docs/architecture.md](docs/architecture.md)
 
 ## For Other Teams: Using This API
 

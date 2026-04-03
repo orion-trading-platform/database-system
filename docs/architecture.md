@@ -1,4 +1,4 @@
-# Trading platform — architecture
+# Database API Architecture
 
 FastAPI (`api/`) for local dev, tests, and OpenAPI; Chi + **`api-go/`** for production against GCP Bigtable. Python uses an in-memory Bigtable mock when `USE_LOCAL_DB=true`.
 
@@ -85,4 +85,4 @@ How **`/transactions`** and **`/api/ledger`** relate to **`Ledger`** is covered 
 
 ## Workflow
 
-Local setup, running the APIs, Docker, and tests are documented in the repository **[README.md](../../README.md)**.
+Local setup, running the APIs, Docker, and tests are documented in the repository **[README.md](../README.md)**.
