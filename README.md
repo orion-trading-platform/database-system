@@ -8,32 +8,31 @@ Backend for a trading platform: **Go** in `api-go/` is intended for **deployment
 
 ### Quick Start (Local Development)
 
-Local mode uses an in-memory Bigtable mock. It is **not** the process default in code: set `USE_LOCAL_DB=true` in the environment. Copy the example env file before running anything.
+By default the Python app runs against the in-memory mock (equivalent to **`USE_LOCAL_DB=true`** when the variable is unset). Copy **`.env.example`** to **`.env`** if you want to override settings or use real Bigtable.
 
 ```bash
 cd api
 
-# Local mode and other settings (see .env.example)
-cp .env.example .env
+cp .env.example .env   # optional unless you change defaults or use GCP
 
-# Install dependencies (add --all-extras if you will run tests)
 uv sync
 
 # Optional: seed with explicit counts. On first startup the app also auto-seeds
-# the in-memory Bigtable when local mode is on and storage is empty.
+# when storage is empty and the in-memory backend is active.
 # After seeding, the console prints startDate/endDate pairs for /api/ledger/summary
 # (current UTC month and last 7 days). Use --as-of YYYY-MM-DD to fix the anchor day.
 uv run python seed.py
 
-# Start the server
 uv run uvicorn main:app --reload --port 8000
 ```
 
 Open http://localhost:8000/docs for interactive API documentation.
 
+For **real GCP Bigtable**, set **`USE_LOCAL_DB=false`** and provide **`BIGTABLE_PROJECT_ID`** and **`BIGTABLE_INSTANCE_ID`** in **`.env`**. **`pytest`** always uses the in-memory backend regardless of **`.env`**.
+
 ### Quick Start (Docker)
 
-From the `api/` directory, Compose builds and runs the service. **`docker-compose.yml` sets `USE_LOCAL_DB=false`**, so the container expects reachable GCP Bigtable credentials in `.env`, not the local mock.
+From the **`api/`** directory, Compose builds and runs the service. **`docker-compose.yml` sets `USE_LOCAL_DB=false`**, so the container expects reachable GCP Bigtable credentials in **`.env`**, not the local mock.
 
 ```bash
 cd api
@@ -51,26 +50,23 @@ The API will be available at http://localhost:8000/docs.
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) package manager
 
-Dev tools such as [ruff](https://docs.astral.sh/ruff/) and pytest are installed via optional dependencies; use `uv run` so the project virtual environment is used.
+Use **`uv run`** so the project virtual environment is used. **`uv sync`** installs runtime + default **dev** group (pytest, ruff, httpx).
 
 ### Setup
 
 ```bash
 git clone <repo-url>
 cd 413-database-system/api
-
-uv sync --all-extras
-cp .env.example .env
+uv sync
+cp .env.example .env   # optional
 ```
 
 ### Development Workflow
 
 ```bash
 uv run uvicorn main:app --reload --port 8000
-
 uv run ruff format .
 uv run ruff check .
-
 uv run pytest
 ```
 
@@ -81,5 +77,3 @@ cd api-go
 go test ./...
 go run .
 ```
-
-Adjust port and config in `api-go` as needed for your environment.

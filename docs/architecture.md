@@ -1,13 +1,13 @@
 # Database API Architecture
 
-FastAPI (`api/`) for local dev, tests, and OpenAPI; Chi + **`api-go/`** for production against GCP Bigtable. Python uses an in-memory Bigtable mock when `USE_LOCAL_DB=true`.
+FastAPI (`api/`) for local dev, tests, and OpenAPI; Chi + **`api-go/`** for production against GCP Bigtable. The Python app uses an in-memory Bigtable-compatible store when **`USE_LOCAL_DB`** is true (the default in settings when unset); see **[README.md](../README.md)** for real Bigtable vs Docker.
 
 ## Stacks
 
 | | |
 | --- | --- |
 | **Production** | `api-go/` → Bigtable (mock off). |
-| **Local / CI** | `api/` → mock in `database/bigtable.py`; pytest; Scalar at `/docs`. |
+| **Local / CI** | `api/` → mock in **`database/bigtable.py`**; pytest; Scalar at **`/docs`**. |
 
 **`seed.py`** loads demo data; sample transactions use `write_transaction_ledger_row` into **`Ledger`** only.
 

@@ -23,8 +23,17 @@ dev = [
     "ruff>=0.2.0",
     "pytest>=8.0.0",
     "httpx>=0.26.0",
-    "faker>=24.0.0",
 ]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.2.0",
+    "pytest>=8.0.0",
+    "httpx>=0.26.0",
+]
+
+[tool.uv]
+default-groups = ["dev"]
 
 [tool.setuptools]
 packages = ["database", "models", "repositories", "routers"]

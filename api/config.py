@@ -13,8 +13,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # Local Development Mode
-    use_local_db: bool = False  # Set to False in production
+    # Local mode: in-memory Bigtable mock. Set USE_LOCAL_DB=false for real GCP Bigtable.
+    use_local_db: bool = True
 
     # Bigtable Configuration
     bigtable_project_id: str = ""
