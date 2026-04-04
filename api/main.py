@@ -14,6 +14,7 @@ from routers import (
     accounts,
     auth,
     holdings,
+    ledger,
     market_data,
     orders,
     snapshots,
@@ -33,6 +34,12 @@ async def lifespan(app: FastAPI):
     """Application lifespan handler for startup and shutdown."""
     if settings.use_local_db:
         print("In-memory Bigtable mock ready")
+        # Auto-seed if the database is empty
+        if not bt._local_storage:
+            print("Database empty, auto-seeding with test data...")
+            from seed import seed_bigtable
+
+            seed_bigtable(num_users=10, num_tickers=20)
     else:
         print("Bigtable initialized")
     rs.get_token_store()
@@ -50,8 +57,7 @@ app = FastAPI(
 ## Trading Platform API
 
 A high-performance trading platform API built with:
-- **Cloud SQL** (PostgreSQL) for user identity and auth session state
-- **Bigtable** for all data storage (accounts, tickers, market data, orders, holdings, transactions)
+- **Bigtable** for all data storage (users, accounts, tickers, market data, orders, holdings, transactions)
 - **Redis** for session state (refresh tokens, password reset tokens)
 
 ### Auth Endpoints
@@ -68,7 +74,12 @@ A high-performance trading platform API built with:
 - `/market-data` - Real-time tick ingestion and historical data
 - `/orders` - Order placement and matching engine polling
 - `/holdings` - Portfolio holdings management
-- `/transactions` - Immutable transaction ledger
+- `/transactions` - Deposits, trades, withdrawals (Ledger)
+
+### Ledger
+- `/api/ledger/summary` - P&amp;L and balances for a date range
+- `/api/ledger/activity` - Filtered, sorted, paginated activity
+- `/api/ledger/activity/{id}` - Single activity with execution details
     """,
     lifespan=lifespan,
     docs_url=None,  # Disable default Swagger UI
@@ -100,6 +111,7 @@ app.include_router(market_data.router)
 app.include_router(orders.router)
 app.include_router(holdings.router)
 app.include_router(transactions.router)
+app.include_router(ledger.router)
 
 
 @app.get("/", include_in_schema=False)

@@ -15,10 +15,6 @@ func newTestDB(t *testing.T) *DB {
 	return db
 }
 
-// ---------------------------------------------------------------------------
-// Encoding / Decoding
-// ---------------------------------------------------------------------------
-
 func TestEncodeDecodeFloat(t *testing.T) {
 	cases := []float64{0.0, 1.5, -99.99, math.MaxFloat64, math.SmallestNonzeroFloat64}
 	for _, v := range cases {
@@ -60,10 +56,6 @@ func TestEncodeDecodeString(t *testing.T) {
 		}
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Row Key Helpers
-// ---------------------------------------------------------------------------
 
 func TestCreateRowKey_StringParts(t *testing.T) {
 	key := CreateRowKey("user", "email")
@@ -116,9 +108,25 @@ func TestReverseTimestamp_NoArg(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// CRUD Operations (local mode)
-// ---------------------------------------------------------------------------
+func TestWriteRowRaw(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+
+	err := db.WriteRowRaw(ctx, "RawTable", "rk1", map[string][]byte{
+		"n": EncodeFloat(3.14),
+		"s": EncodeString("hi"),
+	})
+	if err != nil {
+		t.Fatalf("WriteRowRaw: %v", err)
+	}
+	data, err := db.ReadRow(ctx, "RawTable", "rk1")
+	if err != nil || data == nil {
+		t.Fatalf("ReadRow: %v", err)
+	}
+	if DecodeFloat(data["n"]) != 3.14 || DecodeString(data["s"]) != "hi" {
+		t.Fatalf("unexpected data: %v", data)
+	}
+}
 
 func TestWriteAndReadRow(t *testing.T) {
 	db := newTestDB(t)
@@ -206,10 +214,6 @@ func TestDeleteRow_NonExistent(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Prefix Scan
-// ---------------------------------------------------------------------------
-
 func TestPrefixScan(t *testing.T) {
 	db := newTestDB(t)
 	ctx := context.Background()
@@ -260,9 +264,18 @@ func TestPrefixScan_Empty(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Table Isolation
-// ---------------------------------------------------------------------------
+func TestPrefixScan_ReturnsPrefixScanRow(t *testing.T) {
+	db := newTestDB(t)
+	ctx := context.Background()
+	db.WriteRow(ctx, "T", "p#1", map[string]interface{}{"x": "a"})
+	rows, err := db.PrefixScan(ctx, "T", "p#", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].RowKey != "p#1" {
+		t.Fatalf("got %+v", rows)
+	}
+}
 
 func TestTableIsolation(t *testing.T) {
 	db := newTestDB(t)

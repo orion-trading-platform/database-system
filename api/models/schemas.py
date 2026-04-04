@@ -3,12 +3,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, EmailStr, Field
-
-
-# =============================================================================
-# User Schemas
-# =============================================================================
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class UserCreate(BaseModel):
@@ -67,28 +62,11 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(min_length=8)
 
 
-# =============================================================================
-# Account Schemas
-# =============================================================================
-
-
-class AccountRead(BaseModel):
-    """Schema for reading account data."""
-
-    account_id: int
-    user_id: int
-    balance: Decimal
-    currency: str
-    version: int
-
-    model_config = {"from_attributes": True}
-
-
 class BalanceUpdate(BaseModel):
     """Schema for updating account balance."""
 
     amount: Decimal = Field(
-        ..., description="Amount to add (positive) or subtract (negative)"
+        ..., description="Amount to add as positive or subtract as negative"
     )
     version: int = Field(..., description="Current version for optimistic locking")
 
@@ -102,11 +80,6 @@ class BalanceRead(BaseModel):
     version: int
 
     model_config = {"from_attributes": True}
-
-
-# =============================================================================
-# Ticker Schemas
-# =============================================================================
 
 
 class TickerRead(BaseModel):
@@ -125,11 +98,6 @@ class TickerList(BaseModel):
 
     tickers: list[TickerRead]
     total: int
-
-
-# =============================================================================
-# Watchlist Schemas
-# =============================================================================
 
 
 class WatchlistAdd(BaseModel):
@@ -152,11 +120,6 @@ class WatchlistRead(BaseModel):
 
     u_id: int
     items: list[WatchlistItem]
-
-
-# =============================================================================
-# MarketSnapshot Schemas
-# =============================================================================
 
 
 class MarketSnapshotRead(BaseModel):
@@ -185,11 +148,6 @@ class MarketSnapshotList(BaseModel):
     total: int
 
 
-# =============================================================================
-# MarketData Schemas (Bigtable)
-# =============================================================================
-
-
 class MarketTickCreate(BaseModel):
     """Schema for ingesting a market data tick."""
 
@@ -209,15 +167,6 @@ class MarketTickRead(BaseModel):
     source: str
 
 
-class MarketHistoryQuery(BaseModel):
-    """Schema for querying market history."""
-
-    ticker: str = Field(..., max_length=10)
-    start_ts: int | None = Field(None, description="Start timestamp (microseconds)")
-    end_ts: int | None = Field(None, description="End timestamp (microseconds)")
-    limit: int = Field(100, ge=1, le=1000)
-
-
 class MarketHistoryRead(BaseModel):
     """Schema for market history response."""
 
@@ -225,19 +174,16 @@ class MarketHistoryRead(BaseModel):
     ticks: list[MarketTickRead]
 
 
-# =============================================================================
-# Order Schemas (Bigtable)
-# =============================================================================
-
-
 class OrderCreate(BaseModel):
     """Schema for creating a new order."""
 
     ticker: str = Field(..., max_length=10)
     user_id: str
+    account_id: str = Field(..., min_length=1)
     side: str = Field(..., pattern="^(BUY|SELL)$")
+    order_type: str = Field(..., pattern="^(MARKET|LIMIT)$")
     quantity: float = Field(..., gt=0)
-    limit_price: float = Field(..., gt=0)
+    limit_price: float = Field(..., ge=0)
 
 
 class OrderRead(BaseModel):
@@ -247,16 +193,19 @@ class OrderRead(BaseModel):
     status: str
     timestamp: int
     user_id: str
+    account_id: str
     side: str
+    order_type: str
     quantity: float
     limit_price: float
+    filled_qty: float
 
 
-class ActiveOrdersQuery(BaseModel):
-    """Schema for querying active orders."""
+class OrderStatusPatch(BaseModel):
+    """Body for PATCH order status."""
 
-    ticker: str | None = Field(None, max_length=10)
-    limit: int = Field(100, ge=1, le=1000)
+    new_status: str = Field(..., pattern="^(PARTIALLY_FILLED|FILLED)$")
+    filled_qty: float = Field(..., gt=0)
 
 
 class ActiveOrdersList(BaseModel):
@@ -264,11 +213,6 @@ class ActiveOrdersList(BaseModel):
 
     orders: list[OrderRead]
     total: int
-
-
-# =============================================================================
-# Holdings Schemas (Bigtable)
-# =============================================================================
 
 
 class HoldingRead(BaseModel):
@@ -294,11 +238,6 @@ class PortfolioRead(BaseModel):
     holdings: list[HoldingRead]
 
 
-# =============================================================================
-# Transaction Schemas (Bigtable)
-# =============================================================================
-
-
 class TransactionCreate(BaseModel):
     """Schema for creating a transaction."""
 
@@ -318,18 +257,63 @@ class TransactionRead(BaseModel):
     transaction_id: str
 
 
-class TransactionQuery(BaseModel):
-    """Schema for querying transactions."""
-
-    account_id: str
-    start_ts: int | None = Field(None, description="Start timestamp (microseconds)")
-    end_ts: int | None = Field(None, description="End timestamp (microseconds)")
-    limit: int = Field(100, ge=1, le=1000)
-
-
 class TransactionList(BaseModel):
     """Schema for list of transactions."""
 
     account_id: str
     transactions: list[TransactionRead]
     total: int
+
+
+class LedgerSummary(BaseModel):
+    """P&amp;L and balances for a date range."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    net_pl: float = Field(alias="netPL")
+    realized_pl: float = Field(alias="realizedPL")
+    unrealized_pl: float = Field(alias="unrealizedPL")
+    cash_balance: float = Field(alias="cashBalance")
+    account_value: float = Field(alias="accountValue")
+    buying_power: float = Field(alias="buyingPower")
+
+
+class ActivityItem(BaseModel):
+    """One line on the activity feed."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    timestamp: str = Field(..., description="Event time as RFC3339.")
+    type: str
+    subtype: str | None = None
+    symbol: str | None = None
+    quantity: float | None = None
+    price: float | None = None
+    amount: float | None = None
+    fee: float
+    status: str
+    notes: str | None = None
+    order_id: str | None = Field(None, alias="orderId")
+    transfer_id: str | None = Field(None, alias="transferId")
+
+
+class ActivityDetail(ActivityItem):
+    """Activity including order execution fields."""
+
+    filled_quantity: float | None = Field(None, alias="filledQuantity")
+    avg_fill_price: float | None = Field(None, alias="avgFillPrice")
+    order_type: str | None = Field(None, alias="orderType")
+    failure_reason: str | None = Field(None, alias="failureReason")
+
+
+class ActivityPage(BaseModel):
+    """Paginated activity list."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    items: list[ActivityItem]
+    page: int
+    page_size: int = Field(alias="pageSize")
+    total_items: int = Field(alias="totalItems")
+    total_pages: int = Field(alias="totalPages")

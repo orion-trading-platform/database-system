@@ -1,9 +1,5 @@
 package models
 
-// ===========================================================================
-// User Models
-// ===========================================================================
-
 type UserCreate struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
@@ -14,10 +10,6 @@ type UserRead struct {
 	Email     string `json:"email"`
 	CreatedAt string `json:"created_at"`
 }
-
-// ===========================================================================
-// Account Models
-// ===========================================================================
 
 type BalanceUpdate struct {
 	Amount  float64 `json:"amount"`
@@ -31,10 +23,6 @@ type BalanceRead struct {
 	Version   int64   `json:"version"`
 }
 
-// ===========================================================================
-// Ticker Models
-// ===========================================================================
-
 type TickerRead struct {
 	TickerSymbol string `json:"ticker_symbol"`
 	CompanyName  string `json:"company_name"`
@@ -46,10 +34,6 @@ type TickerList struct {
 	Tickers []TickerRead `json:"tickers"`
 	Total   int          `json:"total"`
 }
-
-// ===========================================================================
-// Watchlist Models
-// ===========================================================================
 
 type WatchlistAdd struct {
 	Ticker string `json:"ticker"`
@@ -64,10 +48,6 @@ type WatchlistRead struct {
 	UID   int64           `json:"u_id"`
 	Items []WatchlistItem `json:"items"`
 }
-
-// ===========================================================================
-// Market Snapshot Models
-// ===========================================================================
 
 type MarketSnapshotRead struct {
 	TickerSymbol   string   `json:"ticker_symbol"`
@@ -86,10 +66,6 @@ type MarketSnapshotList struct {
 	Snapshots []MarketSnapshotRead `json:"snapshots"`
 	Total     int                  `json:"total"`
 }
-
-// ===========================================================================
-// Market Data Models
-// ===========================================================================
 
 type MarketTickCreate struct {
 	Ticker string  `json:"ticker"`
@@ -111,14 +87,12 @@ type MarketHistoryRead struct {
 	Ticks  []MarketTickRead `json:"ticks"`
 }
 
-// ===========================================================================
-// Order Models
-// ===========================================================================
-
 type OrderCreate struct {
 	Ticker     string  `json:"ticker"`
 	UserID     string  `json:"user_id"`
+	AccountID  string  `json:"account_id"`
 	Side       string  `json:"side"`
+	OrderType  string  `json:"order_type"`
 	Quantity   float64 `json:"quantity"`
 	LimitPrice float64 `json:"limit_price"`
 }
@@ -128,19 +102,23 @@ type OrderRead struct {
 	Status     string  `json:"status"`
 	Timestamp  int64   `json:"timestamp"`
 	UserID     string  `json:"user_id"`
+	AccountID  string  `json:"account_id"`
 	Side       string  `json:"side"`
+	OrderType  string  `json:"order_type"`
 	Quantity   float64 `json:"quantity"`
 	LimitPrice float64 `json:"limit_price"`
+	FilledQty  float64 `json:"filled_qty"`
+}
+
+type OrderStatusPatch struct {
+	NewStatus string  `json:"new_status"`
+	FilledQty float64 `json:"filled_qty"`
 }
 
 type ActiveOrdersList struct {
 	Orders []OrderRead `json:"orders"`
 	Total  int         `json:"total"`
 }
-
-// ===========================================================================
-// Holdings Models
-// ===========================================================================
 
 type HoldingRead struct {
 	Ticker    string  `json:"ticker"`
@@ -158,10 +136,6 @@ type PortfolioRead struct {
 	AccountID string        `json:"account_id"`
 	Holdings  []HoldingRead `json:"holdings"`
 }
-
-// ===========================================================================
-// Transaction Models
-// ===========================================================================
 
 type TransactionCreate struct {
 	AccountID     string  `json:"account_id"`
@@ -184,9 +158,50 @@ type TransactionList struct {
 	Total        int               `json:"total"`
 }
 
-// ===========================================================================
-// Generic Error
-// ===========================================================================
+// LedgerSummary is P&L and cash metrics for a date range.
+type LedgerSummary struct {
+	NetPL        float64 `json:"netPL"`
+	RealizedPL   float64 `json:"realizedPL"`
+	UnrealizedPL float64 `json:"unrealizedPL"`
+	CashBalance  float64 `json:"cashBalance"`
+	AccountValue float64 `json:"accountValue"`
+	BuyingPower  float64 `json:"buyingPower"`
+}
+
+// ActivityItem is one entry on the activity feed.
+type ActivityItem struct {
+	ID         string   `json:"id"`
+	Timestamp  string   `json:"timestamp"`
+	Type       string   `json:"type"`
+	Subtype    *string  `json:"subtype"`
+	Symbol     *string  `json:"symbol"`
+	Quantity   *float64 `json:"quantity"`
+	Price      *float64 `json:"price"`
+	Amount     *float64 `json:"amount"`
+	Fee        float64  `json:"fee"`
+	Status     string   `json:"status"`
+	Notes      *string  `json:"notes"`
+	OrderID    *string  `json:"orderId"`
+	TransferID *string  `json:"transferId"`
+}
+
+// ActivityDetail adds execution fields for a single activity.
+type ActivityDetail struct {
+	ActivityItem
+	FilledQuantity *float64 `json:"filledQuantity"`
+	AvgFillPrice   *float64 `json:"avgFillPrice"`
+	OrderType      *string  `json:"orderType"`
+	FailureReason  *string  `json:"failureReason"`
+}
+
+// ActivityPage is a page of activity with pagination metadata.
+type ActivityPage struct {
+	Items      []ActivityItem `json:"items"`
+	Page       int            `json:"page"`
+	PageSize   int            `json:"pageSize"`
+	TotalItems int            `json:"totalItems"`
+	TotalPages int            `json:"totalPages"`
+}
 
 type ErrorResponse struct {
 	Detail string `json:"detail"`

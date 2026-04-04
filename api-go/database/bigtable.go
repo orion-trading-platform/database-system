@@ -17,16 +17,22 @@ const (
 	TableMarketData   = "MarketData"
 	TableOrders       = "Orders"
 	TableHoldings     = "Holdings"
-	TableTransactions = "Transactions"
 	TableUsers        = "Users"
 	TableAccounts     = "Accounts"
 	TableTickers      = "Tickers"
 	TableWatchlists   = "Watchlists"
 	TableSnapshots    = "Snapshots"
+	TableLedger       = "Ledger"
 
 	ColumnFamily = "cf_data"
 	MaxTimestamp = 9223372036854775807
 )
+
+// PrefixScanRow is one entry returned by DB.PrefixScan.
+type PrefixScanRow struct {
+	RowKey string
+	Data   map[string][]byte
+}
 
 // DB wraps Bigtable client with in-memory fallback for local development.
 type DB struct {
@@ -178,6 +184,33 @@ func (db *DB) WriteRow(ctx context.Context, tableName, rowKey string, data map[s
 	return tbl.Apply(ctx, rowKey, mut)
 }
 
+// WriteRowRaw writes pre-encoded cell values from EncodeFloat, EncodeString, or EncodeInt.
+func (db *DB) WriteRowRaw(ctx context.Context, tableName, rowKey string, data map[string][]byte) error {
+	if db.useLocal {
+		db.mu.Lock()
+		defer db.mu.Unlock()
+
+		table := db.getLocalTable(tableName)
+		encoded := make(map[string][]byte, len(data))
+		for k, v := range data {
+			cp := make([]byte, len(v))
+			copy(cp, v)
+			encoded[k] = cp
+		}
+		table[rowKey] = encoded
+		return nil
+	}
+
+	tbl := db.client.Open(tableName)
+	mut := bigtable.NewMutation()
+	for qualifier, value := range data {
+		val := make([]byte, len(value))
+		copy(val, value)
+		mut.Set(ColumnFamily, qualifier, bigtable.Now(), val)
+	}
+	return tbl.Apply(ctx, rowKey, mut)
+}
+
 // ReadRow reads a single row.
 func (db *DB) ReadRow(ctx context.Context, tableName, rowKey string) (map[string][]byte, error) {
 	if db.useLocal {
@@ -214,15 +247,7 @@ func (db *DB) ReadRow(ctx context.Context, tableName, rowKey string) (map[string
 }
 
 // PrefixScan scans rows with a given prefix.
-func (db *DB) PrefixScan(ctx context.Context, tableName, prefix string, limit int) ([]struct {
-	RowKey string
-	Data   map[string][]byte
-}, error) {
-	type Row struct {
-		RowKey string
-		Data   map[string][]byte
-	}
-
+func (db *DB) PrefixScan(ctx context.Context, tableName, prefix string, limit int) ([]PrefixScanRow, error) {
 	if db.useLocal {
 		db.mu.RLock()
 		defer db.mu.RUnlock()
@@ -235,33 +260,20 @@ func (db *DB) PrefixScan(ctx context.Context, tableName, prefix string, limit in
 		}
 		sort.Strings(keys)
 
-		var results []Row
+		var results []PrefixScanRow
 		for _, k := range keys {
 			if strings.HasPrefix(k, prefix) {
-				results = append(results, Row{RowKey: k, Data: table[k]})
+				results = append(results, PrefixScanRow{RowKey: k, Data: table[k]})
 				if len(results) >= limit {
 					break
 				}
 			}
 		}
-
-		// Convert to return type
-		ret := make([]struct {
-			RowKey string
-			Data   map[string][]byte
-		}, len(results))
-		for i, r := range results {
-			ret[i].RowKey = r.RowKey
-			ret[i].Data = r.Data
-		}
-		return ret, nil
+		return results, nil
 	}
 
 	tbl := db.client.Open(tableName)
-	var results []struct {
-		RowKey string
-		Data   map[string][]byte
-	}
+	var results []PrefixScanRow
 
 	err := tbl.ReadRows(ctx, bigtable.PrefixRange(prefix),
 		func(row bigtable.Row) bool {
@@ -273,10 +285,7 @@ func (db *DB) PrefixScan(ctx context.Context, tableName, prefix string, limit in
 					data[qualifier] = item.Value
 				}
 			}
-			results = append(results, struct {
-				RowKey string
-				Data   map[string][]byte
-			}{RowKey: row.Key(), Data: data})
+			results = append(results, PrefixScanRow{RowKey: row.Key(), Data: data})
 			return len(results) < limit
 		},
 		bigtable.RowFilter(bigtable.LatestNFilter(1)),

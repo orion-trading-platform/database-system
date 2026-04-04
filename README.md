@@ -1,40 +1,45 @@
 # Trading Platform API
 
-A high-performance trading platform API built with FastAPI, Cloud SQL (PostgreSQL), and Bigtable.
+Backend for a trading platform: **Go** in `api-go/` is intended for **deployment** against GCP Bigtable. **FastAPI** in `api/` drives **local development**, **pytest**, Scalar docs, and an **in-memory Bigtable mock** so you can work without GCP.
+
+**Architecture overview:** [docs/architecture.md](docs/architecture.md)
 
 ## For Other Teams: Using This API
 
 ### Quick Start (Local Development)
 
-The API runs in local development mode by default, using SQLite and in-memory storage instead of GCP services.
+By default the Python app runs against the in-memory mock (equivalent to **`USE_LOCAL_DB=true`** when the variable is unset). Copy **`.env.example`** to **`.env`** if you want to override settings or use real Bigtable.
 
 ```bash
-# Clone and enter the api directory
 cd api
 
-# Install dependencies
+cp .env.example .env   # optional unless you change defaults or use GCP
+
 uv sync
 
-# Seed the database with test data
+# Optional: seed with explicit counts. On first startup the app also auto-seeds
+# when storage is empty and the in-memory backend is active.
+# After seeding, the console prints startDate/endDate pairs for /api/ledger/summary
+# (current UTC month and last 7 days). Use --as-of YYYY-MM-DD to fix the anchor day.
 uv run python seed.py
 
-# Start the server
 uv run uvicorn main:app --reload --port 8000
 ```
 
 Open http://localhost:8000/docs for interactive API documentation.
 
+For **real GCP Bigtable**, set **`USE_LOCAL_DB=false`** and provide **`BIGTABLE_PROJECT_ID`** and **`BIGTABLE_INSTANCE_ID`** in **`.env`**. **`pytest`** always uses the in-memory backend regardless of **`.env`**.
+
 ### Quick Start (Docker)
 
-To run the API using Docker:
+From the **`api/`** directory, Compose builds and runs the service. **`docker-compose.yml` sets `USE_LOCAL_DB=false`**, so the container expects reachable GCP Bigtable credentials in **`.env`**, not the local mock.
 
 ```bash
-# Build and start the service
-docker-compose up -d --build
+cd api
+docker compose up -d --build
 ```
 
 The API will be available at http://localhost:8000/docs.
-
 
 ---
 
@@ -44,34 +49,31 @@ The API will be available at http://localhost:8000/docs.
 
 - Python 3.11+
 - [uv](https://docs.astral.sh/uv/) package manager
-- [ruff](https://docs.astral.sh/ruff/) linter (included in dev dependencies)
+
+Use **`uv run`** so the project virtual environment is used. **`uv sync`** installs runtime + default **dev** group (pytest, ruff, httpx).
 
 ### Setup
 
 ```bash
-# Clone the repository
 git clone <repo-url>
 cd 413-database-system/api
-
-# Install all dependencies (including dev)
-uv sync --all-extras
-
-# Copy environment template
-cp .env.example .env
+uv sync
+cp .env.example .env   # optional
 ```
 
 ### Development Workflow
 
 ```bash
-# Start development server with hot reload
 uv run uvicorn main:app --reload --port 8000
-
-# Format code
-ruff format .
-
-# Lint code
-ruff check .
-
-# Run tests
+uv run ruff format .
+uv run ruff check .
 uv run pytest
+```
+
+### Go API (`api-go/`)
+
+```bash
+cd api-go
+go test ./...
+go run .
 ```

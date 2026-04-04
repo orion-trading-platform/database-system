@@ -1,15 +1,16 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "trading-platform-api"
 version = "0.1.0"
-description = "Trading Platform API with Cloud SQL and Bigtable"
-readme = "README.md"
+description = "Trading Platform API with Bigtable"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.109.0",
     "uvicorn[standard]>=0.27.0",
-    "sqlalchemy>=2.0.0",
     "google-cloud-bigtable>=2.23.0",
-    "cloud-sql-python-connector[pg8000]>=1.7.0",
     "pydantic>=2.6.0",
     "pydantic-settings>=2.1.0",
     "python-dotenv>=1.0.0",
@@ -32,8 +33,21 @@ dev = [
     "ruff>=0.2.0",
     "pytest>=8.2.0",
     "httpx>=0.26.0",
-    "faker>=24.0.0",
 ]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.2.0",
+    "pytest>=8.0.0",
+    "httpx>=0.26.0",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[tool.setuptools]
+packages = ["database", "models", "repositories", "routers"]
+py-modules = ["config", "ledger_shared", "main", "orderdomain"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

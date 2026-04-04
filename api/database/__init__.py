@@ -1,1 +1,1 @@
-"""Database module for Cloud SQL and Bigtable connections."""
+"""Database module (Bigtable)."""

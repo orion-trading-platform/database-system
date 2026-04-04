@@ -10,16 +10,11 @@ class Settings(BaseSettings):
     model_config = ConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        extra="ignore",
     )
 
-    # Local Development Mode
-    use_local_db: bool = False  # Set to False in production
-
-    # Cloud SQL Configuration
-    cloudsql_instance_connection_name: str = ""
-    cloudsql_database: str = "trading_platform"
-    cloudsql_user: str = "postgres"
-    cloudsql_password: str = ""
+    # Local mode: in-memory Bigtable mock. Set USE_LOCAL_DB=false for real GCP Bigtable.
+    use_local_db: bool = True
 
     # Bigtable Configuration
     bigtable_project_id: str = ""

@@ -14,7 +14,7 @@ import (
 
 // WatchlistsHandler handles watchlist endpoints.
 type WatchlistsHandler struct {
-	DB *database.DB
+	Rows bigtableRows
 }
 
 // GetWatchlist handles GET /watchlists/{u_id}
@@ -28,7 +28,7 @@ func (h *WatchlistsHandler) GetWatchlist(w http.ResponseWriter, r *http.Request)
 
 	// Verify user exists
 	userKey := database.CreateRowKey("user", uid)
-	userData, err := h.DB.ReadRow(r.Context(), database.TableUsers, userKey)
+	userData, err := h.Rows.ReadRow(r.Context(), database.TableUsers, userKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -39,7 +39,7 @@ func (h *WatchlistsHandler) GetWatchlist(w http.ResponseWriter, r *http.Request)
 	}
 
 	prefix := fmt.Sprintf("watchlist#%020d#", uid)
-	rows, err := h.DB.PrefixScan(r.Context(), database.TableWatchlists, prefix, 1000)
+	rows, err := h.Rows.PrefixScan(r.Context(), database.TableWatchlists, prefix, 1000)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -82,7 +82,7 @@ func (h *WatchlistsHandler) AddToWatchlist(w http.ResponseWriter, r *http.Reques
 
 	// Verify user exists
 	userKey := database.CreateRowKey("user", uid)
-	userData, err := h.DB.ReadRow(r.Context(), database.TableUsers, userKey)
+	userData, err := h.Rows.ReadRow(r.Context(), database.TableUsers, userKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -94,7 +94,7 @@ func (h *WatchlistsHandler) AddToWatchlist(w http.ResponseWriter, r *http.Reques
 
 	// Verify ticker exists
 	tickerKey := fmt.Sprintf("ticker#%s", req.Ticker)
-	tickerData, err := h.DB.ReadRow(r.Context(), database.TableTickers, tickerKey)
+	tickerData, err := h.Rows.ReadRow(r.Context(), database.TableTickers, tickerKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -106,7 +106,7 @@ func (h *WatchlistsHandler) AddToWatchlist(w http.ResponseWriter, r *http.Reques
 
 	// Check if already in watchlist
 	wlKey := fmt.Sprintf("watchlist#%020d#%s", uid, req.Ticker)
-	existing, err := h.DB.ReadRow(r.Context(), database.TableWatchlists, wlKey)
+	existing, err := h.Rows.ReadRow(r.Context(), database.TableWatchlists, wlKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -117,7 +117,7 @@ func (h *WatchlistsHandler) AddToWatchlist(w http.ResponseWriter, r *http.Reques
 	}
 
 	itemID := time.Now().UnixMicro()
-	err = h.DB.WriteRow(r.Context(), database.TableWatchlists, wlKey, map[string]interface{}{
+	err = h.Rows.WriteRow(r.Context(), database.TableWatchlists, wlKey, map[string]interface{}{
 		"id": itemID,
 	})
 	if err != nil {
@@ -142,7 +142,7 @@ func (h *WatchlistsHandler) RemoveFromWatchlist(w http.ResponseWriter, r *http.R
 	ticker := r.PathValue("ticker")
 
 	wlKey := fmt.Sprintf("watchlist#%020d#%s", uid, ticker)
-	existing, err := h.DB.ReadRow(r.Context(), database.TableWatchlists, wlKey)
+	existing, err := h.Rows.ReadRow(r.Context(), database.TableWatchlists, wlKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -152,7 +152,7 @@ func (h *WatchlistsHandler) RemoveFromWatchlist(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if err := h.DB.DeleteRow(r.Context(), database.TableWatchlists, wlKey); err != nil {
+	if err := h.Rows.DeleteRow(r.Context(), database.TableWatchlists, wlKey); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}

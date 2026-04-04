@@ -1,1 +1,1 @@
-"""Models module for SQLAlchemy ORM and Pydantic schemas."""
+"""Pydantic schemas and model exports."""

@@ -11,7 +11,7 @@ import (
 
 // AccountsHandler handles account endpoints.
 type AccountsHandler struct {
-	DB *database.DB
+	Rows bigtableRows
 }
 
 // GetBalance handles GET /accounts/{account_id}/balance
@@ -24,7 +24,7 @@ func (h *AccountsHandler) GetBalance(w http.ResponseWriter, r *http.Request) {
 	}
 
 	accountKey := database.CreateRowKey("account", accID)
-	data, err := h.DB.ReadRow(r.Context(), database.TableAccounts, accountKey)
+	data, err := h.Rows.ReadRow(r.Context(), database.TableAccounts, accountKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -58,7 +58,7 @@ func (h *AccountsHandler) UpdateBalance(w http.ResponseWriter, r *http.Request) 
 	}
 
 	accountKey := database.CreateRowKey("account", accID)
-	data, err := h.DB.ReadRow(r.Context(), database.TableAccounts, accountKey)
+	data, err := h.Rows.ReadRow(r.Context(), database.TableAccounts, accountKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -85,7 +85,7 @@ func (h *AccountsHandler) UpdateBalance(w http.ResponseWriter, r *http.Request) 
 	currency := database.DecodeString(data["currency"])
 	userID := database.DecodeInt(data["user_id"])
 
-	err = h.DB.WriteRow(r.Context(), database.TableAccounts, accountKey, map[string]interface{}{
+	err = h.Rows.WriteRow(r.Context(), database.TableAccounts, accountKey, map[string]interface{}{
 		"balance":  newBalance,
 		"currency": currency,
 		"version":  newVersion,

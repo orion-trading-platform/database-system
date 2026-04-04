@@ -15,7 +15,7 @@ COPY pyproject.toml uv.lock ./
 # Install dependencies
 # --frozen: Sync with exact versions from uv.lock
 # --no-cache: Avoid caching to keep image size small
-RUN uv sync --frozen --no-cache --no-install-project
+RUN uv sync --frozen --no-cache --no-dev --no-install-project
 
 # Copy the rest of the application
 COPY . .

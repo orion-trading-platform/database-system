@@ -18,19 +18,15 @@ from config import settings
 # Force local in-memory mode for all tests
 settings.use_local_db = True
 
-from database import bigtable as bt
+from database import bigtable as bt  # noqa: E402
 from database.cloudsql import Base, get_db
 from database.redis import InMemoryTokenStore
 from services.auth_factory import get_auth_service, _get_store
 from services.custom_auth_service import CustomAuthService
-from main import app
+from main import app  # noqa: E402
 
 TEST_DATABASE_URL = "sqlite://"
 
-
-# ---------------------------------------------------------------------------
-# Bigtable fixtures
-# ---------------------------------------------------------------------------
 
 @pytest.fixture(autouse=True)
 def reset_bigtable():
@@ -39,10 +35,6 @@ def reset_bigtable():
     yield
     bt.cleanup()
 
-
-# ---------------------------------------------------------------------------
-# Auth fixtures (Cloud SQL + token store)
-# ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="function")
 def test_db():
@@ -73,11 +65,7 @@ def token_store():
 
 @pytest.fixture(scope="function")
 def client(test_db, token_store, reset_bigtable):
-    """Test client wired to CustomAuthService with test DB + in-memory token store.
-
-    Overrides get_db, _get_store, AND get_auth_service so that tests always
-    use CustomAuthService — even when AUTH_PROVIDER=supabase in .env.
-    """
+    """Test client wired to CustomAuthService with test DB + in-memory token store."""
 
     def override_get_db():
         try:
@@ -105,10 +93,6 @@ def auth_service(test_db, token_store):
     """Direct access to CustomAuthService for service-layer testing."""
     return CustomAuthService(db=test_db, store=token_store)
 
-
-# ---------------------------------------------------------------------------
-# Shared data fixtures
-# ---------------------------------------------------------------------------
 
 @pytest.fixture
 def sample_user_data():

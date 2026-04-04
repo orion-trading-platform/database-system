@@ -13,7 +13,7 @@ import (
 
 // MarketDataHandler handles market data endpoints.
 type MarketDataHandler struct {
-	DB *database.DB
+	Rows bigtableRows
 }
 
 // CreateTick handles POST /market-data/ticks
@@ -29,7 +29,7 @@ func (h *MarketDataHandler) CreateTick(w http.ResponseWriter, r *http.Request) {
 
 	rowKey := database.CreateRowKey(req.Ticker, revTS)
 
-	err := h.DB.WriteRow(r.Context(), database.TableMarketData, rowKey, map[string]interface{}{
+	err := h.Rows.WriteRow(r.Context(), database.TableMarketData, rowKey, map[string]interface{}{
 		"p": req.Price,
 		"v": req.Volume,
 		"s": req.Source,
@@ -63,7 +63,7 @@ func (h *MarketDataHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prefix := fmt.Sprintf("%s#", ticker)
-	rows, err := h.DB.PrefixScan(r.Context(), database.TableMarketData, prefix, limit)
+	rows, err := h.Rows.PrefixScan(r.Context(), database.TableMarketData, prefix, limit)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

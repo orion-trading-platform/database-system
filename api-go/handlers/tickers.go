@@ -12,7 +12,7 @@ import (
 
 // TickersHandler handles ticker endpoints.
 type TickersHandler struct {
-	DB *database.DB
+	Rows bigtableRows
 }
 
 // ListTickers handles GET /tickers
@@ -37,7 +37,7 @@ func (h *TickersHandler) ListTickers(w http.ResponseWriter, r *http.Request) {
 		offset = v
 	}
 
-	rows, err := h.DB.PrefixScan(r.Context(), database.TableTickers, "ticker#", 10000)
+	rows, err := h.Rows.PrefixScan(r.Context(), database.TableTickers, "ticker#", 10000)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

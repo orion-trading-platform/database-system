@@ -4,35 +4,60 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
 	"trading-platform-api-go/database"
+	"trading-platform-api-go/ledger"
 	"trading-platform-api-go/models"
 )
 
-// TransactionsHandler handles transaction endpoints.
+// TransactionsHandler implements POST/GET /transactions backed by TABLE_LEDGER.
 type TransactionsHandler struct {
-	DB *database.DB
+	Rows bigtableRows
 }
 
-// CreateTransaction handles POST /transactions
+func validTransactionAPITypes(typ string) bool {
+	switch typ {
+	case "TRADE", "DEPOSIT", "WITHDRAWAL":
+		return true
+	default:
+		return false
+	}
+}
+
 func (h *TransactionsHandler) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 	var req models.TransactionCreate
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
+	if !validTransactionAPITypes(req.Type) {
+		writeError(w, http.StatusUnprocessableEntity, "type must be TRADE, DEPOSIT, or WITHDRAWAL")
+		return
+	}
 
 	timestamp := time.Now().UnixMicro()
 	revTS := database.ReverseTimestamp(timestamp)
 
-	rowKey := database.CreateRowKey(req.AccountID, revTS)
-
-	err := h.DB.WriteRow(r.Context(), database.TableTransactions, rowKey, map[string]interface{}{
-		"type":   req.Type,
-		"amount": req.Amount,
-		"t_id":   req.TransactionID,
+	pk := ledger.ActivityRowKey(req.AccountID, revTS, req.TransactionID)
+	tsISO := time.UnixMicro(timestamp).UTC().Format(time.RFC3339Nano)
+	err := h.Rows.WriteRow(r.Context(), database.TableLedger, pk, map[string]interface{}{
+		ledger.ColTimestamp: tsISO,
+		ledger.ColType:      req.Type,
+		ledger.ColAmount:    req.Amount,
+		ledger.ColFee:       0.0,
+		ledger.ColStatus:    "COMPLETED",
+		ledger.ColSource:    ledger.TransactionsAPISource,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	idx := ledger.ActivityIndexRowKey(req.TransactionID)
+	err = h.Rows.WriteRow(r.Context(), database.TableLedger, idx, map[string]interface{}{
+		ledger.ColPK: pk,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -48,41 +73,74 @@ func (h *TransactionsHandler) CreateTransaction(w http.ResponseWriter, r *http.R
 	})
 }
 
-// GetTransactions handles GET /transactions
 func (h *TransactionsHandler) GetTransactions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	accountID := q.Get("account_id")
 	if accountID == "" {
-		writeError(w, http.StatusBadRequest, "account_id query parameter is required")
+		writeError(w, http.StatusUnprocessableEntity, "account_id query parameter is required")
 		return
 	}
 
 	limit := 100
-	if v, err := strconv.Atoi(q.Get("limit")); err == nil && v > 0 {
+	if ls := q.Get("limit"); ls != "" {
+		v, err := strconv.Atoi(ls)
+		if err != nil || v < 1 || v > 1000 {
+			writeError(w, http.StatusUnprocessableEntity, "limit must be an integer between 1 and 1000")
+			return
+		}
 		limit = v
 	}
 
-	prefix := fmt.Sprintf("%s#", accountID)
-	rows, err := h.DB.PrefixScan(r.Context(), database.TableTransactions, prefix, limit)
+	type item struct {
+		tx models.TransactionRead
+		id string
+		ts int64
+	}
+	var bucket []item
+
+	lp := fmt.Sprintf("L#%s#%s#", ledger.SaltPrefix(accountID), accountID)
+	lrows, err := h.Rows.PrefixScan(r.Context(), database.TableLedger, lp, ledger.MaxActivityScanRows)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-
-	transactions := make([]models.TransactionRead, 0, len(rows))
-	for _, row := range rows {
-		parts := database.ParseRowKey(row.RowKey)
-		if len(parts) >= 2 {
-			revTS, _ := strconv.ParseInt(parts[1], 10, 64)
-			timestamp := database.ReverseTimestamp(revTS)
-
-			transactions = append(transactions, models.TransactionRead{
-				AccountID:     parts[0],
+	for _, row := range lrows {
+		src := database.DecodeString(row.Data[ledger.ColSource])
+		if src != ledger.TransactionsAPISource {
+			continue
+		}
+		acc, revTS, actID, ok := ledger.ParseActivityRowKey(row.RowKey)
+		if !ok || acc != accountID {
+			continue
+		}
+		timestamp := database.ReverseTimestamp(revTS)
+		bucket = append(bucket, item{
+			tx: models.TransactionRead{
+				AccountID:     accountID,
 				Timestamp:     timestamp,
-				Type:          database.DecodeString(row.Data["type"]),
-				Amount:        database.DecodeFloat(row.Data["amount"]),
-				TransactionID: database.DecodeString(row.Data["t_id"]),
-			})
+				Type:          database.DecodeString(row.Data[ledger.ColType]),
+				Amount:        database.DecodeFloat(row.Data[ledger.ColAmount]),
+				TransactionID: actID,
+			},
+			id: actID,
+			ts: timestamp,
+		})
+	}
+
+	sort.Slice(bucket, func(i, j int) bool { return bucket[i].ts > bucket[j].ts })
+	seen := make(map[string]struct{})
+	transactions := make([]models.TransactionRead, 0, limit)
+	for _, m := range bucket {
+		if m.id == "" {
+			continue
+		}
+		if _, dup := seen[m.id]; dup {
+			continue
+		}
+		seen[m.id] = struct{}{}
+		transactions = append(transactions, m.tx)
+		if len(transactions) >= limit {
+			break
 		}
 	}
 
