@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -59,10 +60,36 @@ func main() {
 		fmt.Fprintf(w, `{"status":"healthy","version":"%s"}`, cfg.APIVersion)
 	})
 
-	// Users
-	usersH := &handlers.UsersHandler{Rows: db}
-	r.Post("/users", usersH.CreateUser)
-	r.Get("/users/{user_id}", usersH.GetUser)
+	// Auth
+	tokenStore := handlers.NewTokenStore(cfg.RedisURL, cfg.UseRedis)
+	authH := &handlers.AuthHandler{
+		Rows:             db,
+		Tokens:           tokenStore,
+		AccessSecret:     []byte(cfg.AccessSecretKey),
+		RefreshSecret:    []byte(cfg.RefreshSecretKey),
+		AccessExpiry:     time.Duration(cfg.AccessTokenExpireMinutes) * time.Minute,
+		RefreshExpiry:    time.Duration(cfg.RefreshTokenExpireDays) * 24 * time.Hour,
+		ResetExpiry:      time.Duration(cfg.ResetTokenExpireMinutes) * time.Minute,
+		ResendAPIKey:     cfg.ResendAPIKey,
+		ResetPasswordURL: cfg.ResetPasswordURL,
+		FromEmail:        cfg.FromEmail,
+	}
+	r.Route("/auth", func(r chi.Router) {
+		r.Post("/register", authH.Register)
+		r.Post("/login", authH.Login)
+		r.Post("/login/google", authH.LoginGoogle)
+		r.Post("/token", authH.Token)
+		r.Post("/refresh", authH.Refresh)
+		r.Post("/logout", authH.Logout)
+		r.Post("/forgot-password", authH.ForgotPassword)
+		r.Post("/reset-password", authH.ResetPassword)
+		r.Group(func(r chi.Router) {
+			r.Use(authH.RequireAuth)
+			r.Get("/me", authH.GetMe)
+			r.Get("/me/accounts", authH.GetMyAccounts)
+			r.Post("/change-password", authH.ChangePassword)
+		})
+	})
 
 	// Accounts
 	accountsH := &handlers.AccountsHandler{Rows: db}
