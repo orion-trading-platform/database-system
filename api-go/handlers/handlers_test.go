@@ -26,16 +26,28 @@ func newTestDB(t *testing.T) *database.DB {
 
 // Health/root: call handlers directly (not only main router).
 
-func TestCreateUser(t *testing.T) {
+func newTestAuthHandler(db *database.DB) *AuthHandler {
+	return &AuthHandler{
+		Rows:          db,
+		Tokens:        newInMemoryTokenStore(),
+		AccessSecret:  []byte("test-access-secret"),
+		RefreshSecret: []byte("test-refresh-secret"),
+		AccessExpiry:  15 * 60 * 1e9,  // 15 min as Duration
+		RefreshExpiry: 30 * 24 * 60 * 60 * 1e9,
+		ResetExpiry:   30 * 60 * 1e9,
+	}
+}
+
+func TestRegister(t *testing.T) {
 	db := newTestDB(t)
-	h := &UsersHandler{Rows: db}
+	h := newTestAuthHandler(db)
 
 	body := `{"email":"test@example.com","password":"securepass123"}`
-	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString(body))
+	req := httptest.NewRequest(http.MethodPost, "/auth/register", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 
-	h.CreateUser(w, req)
+	h.Register(w, req)
 
 	if w.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
@@ -51,50 +63,51 @@ func TestCreateUser(t *testing.T) {
 	}
 }
 
-func TestCreateUser_DuplicateEmail(t *testing.T) {
+func TestRegister_DuplicateEmail(t *testing.T) {
 	db := newTestDB(t)
-	h := &UsersHandler{Rows: db}
+	h := newTestAuthHandler(db)
 
 	body := `{"email":"dup@example.com","password":"securepass123"}`
 
 	// First create
-	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString(body))
+	req := httptest.NewRequest(http.MethodPost, "/auth/register", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	h.CreateUser(w, req)
+	h.Register(w, req)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("first create failed: %d", w.Code)
 	}
 
 	// Duplicate
-	req = httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString(body))
+	req = httptest.NewRequest(http.MethodPost, "/auth/register", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
-	h.CreateUser(w, req)
+	h.Register(w, req)
 	if w.Code != http.StatusConflict {
 		t.Errorf("expected 409 for duplicate, got %d", w.Code)
 	}
 }
 
-func TestGetUser_ByID(t *testing.T) {
+func TestGetMe(t *testing.T) {
 	db := newTestDB(t)
-	h := &UsersHandler{Rows: db}
+	h := newTestAuthHandler(db)
 
-	// Create user first
-	body := `{"email":"lookup@example.com","password":"securepass123"}`
-	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString(body))
+	// Register first
+	body := `{"email":"me@example.com","password":"securepass123"}`
+	req := httptest.NewRequest(http.MethodPost, "/auth/register", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	h.CreateUser(w, req)
+	h.Register(w, req)
 
 	var created models.UserRead
 	json.NewDecoder(w.Body).Decode(&created)
 
-	// Look up by ID
-	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/users/%d", created.UserID), nil)
-	req.SetPathValue("user_id", fmt.Sprintf("%d", created.UserID))
+	// Call GetMe with user ID in context (simulates RequireAuth)
+	req = httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	ctx := context.WithValue(req.Context(), userIDKey, created.UserID)
+	req = req.WithContext(ctx)
 	w = httptest.NewRecorder()
-	h.GetUser(w, req)
+	h.GetMe(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
@@ -102,49 +115,23 @@ func TestGetUser_ByID(t *testing.T) {
 
 	var user models.UserRead
 	json.NewDecoder(w.Body).Decode(&user)
-	if user.Email != "lookup@example.com" {
-		t.Errorf("email = %q, want lookup@example.com", user.Email)
+	if user.Email != "me@example.com" {
+		t.Errorf("email = %q, want me@example.com", user.Email)
 	}
 }
 
-func TestGetUser_NotFound(t *testing.T) {
+func TestGetMe_NotFound(t *testing.T) {
 	db := newTestDB(t)
-	h := &UsersHandler{Rows: db}
+	h := newTestAuthHandler(db)
 
-	req := httptest.NewRequest(http.MethodGet, "/users/999999", nil)
-	req.SetPathValue("user_id", "999999")
+	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	ctx := context.WithValue(req.Context(), userIDKey, int64(999999))
+	req = req.WithContext(ctx)
 	w := httptest.NewRecorder()
-	h.GetUser(w, req)
+	h.GetMe(w, req)
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("expected 404, got %d", w.Code)
-	}
-}
-
-func TestGetUser_ByEmail(t *testing.T) {
-	db := newTestDB(t)
-	h := &UsersHandler{Rows: db}
-
-	body := `{"email":"byemail@test.com","password":"securepass123"}`
-	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.CreateUser(w, req)
-
-	// Look up by email
-	req = httptest.NewRequest(http.MethodGet, "/users/byemail@test.com", nil)
-	req.SetPathValue("user_id", "byemail@test.com")
-	w = httptest.NewRecorder()
-	h.GetUser(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
-	}
-
-	var user models.UserRead
-	json.NewDecoder(w.Body).Decode(&user)
-	if user.Email != "byemail@test.com" {
-		t.Errorf("email = %q, want byemail@test.com", user.Email)
 	}
 }
 
@@ -1071,14 +1058,14 @@ func TestWatchlist_RemoveNotFound(t *testing.T) {
 	}
 }
 
-func TestCreateUser_InvalidJSON(t *testing.T) {
+func TestRegister_InvalidJSON(t *testing.T) {
 	db := newTestDB(t)
-	h := &UsersHandler{Rows: db}
+	h := newTestAuthHandler(db)
 
-	req := httptest.NewRequest(http.MethodPost, "/users", bytes.NewBufferString("not json"))
+	req := httptest.NewRequest(http.MethodPost, "/auth/register", bytes.NewBufferString("not json"))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	h.CreateUser(w, req)
+	h.Register(w, req)
 
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("expected 400 for invalid JSON, got %d", w.Code)

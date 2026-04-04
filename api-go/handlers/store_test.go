@@ -104,7 +104,7 @@ func TestAccountsHandler_GetBalance_StructuralTypingFake(t *testing.T) {
 	}
 }
 
-func TestUsersHandler_GetUser_StructuralTypingFake(t *testing.T) {
+func TestAuthHandler_GetMe_StructuralTypingFake(t *testing.T) {
 	uid := int64(7)
 	userKey := database.CreateRowKey("user", uid)
 	created := int64(1_700_000_000_000_001)
@@ -116,11 +116,12 @@ func TestUsersHandler_GetUser_StructuralTypingFake(t *testing.T) {
 			},
 		},
 	}
-	h := &UsersHandler{Rows: st}
-	req := httptest.NewRequest(http.MethodGet, "/users/"+strconv.FormatInt(uid, 10), nil)
-	req.SetPathValue("user_id", strconv.FormatInt(uid, 10))
+	h := &AuthHandler{Rows: st, Tokens: newInMemoryTokenStore()}
+	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+	ctx := context.WithValue(req.Context(), userIDKey, uid)
+	req = req.WithContext(ctx)
 	w := httptest.NewRecorder()
-	h.GetUser(w, req)
+	h.GetMe(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d body %s", w.Code, w.Body.String())
 	}

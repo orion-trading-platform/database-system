@@ -30,13 +30,23 @@ The old dedicated Bigtable **`Transactions`** table is **removed**. Those events
 
 Handlers live under **`api/routers/`**. Order row keys use **`TICKER#STATUS#TIMESTAMP`** (see **`repositories/order_repository.py`**). Market ticks use **`TICKER#reverse_timestamp`**.
 
-### Users and accounts
+### Auth and accounts
+
+Auth uses **Argon2id** (m=65536, t=3, p=4, salt=16 B, hash=32 B, PHC string format) — identical parameters in Python (`passlib`) and Go (`golang.org/x/crypto/argon2`), so hashes stored by either backend are interoperable. JWT access tokens (15 min) and refresh tokens (30 days) are HS256-signed with separate `ACCESS_SECRET_KEY` / `REFRESH_SECRET_KEY`. Refresh token revocation is backed by Redis (auto-falls-back to in-memory for local dev).
 
 | Request | Reads | Writes |
 | --- | --- | --- |
-| `POST /users` | `Users` **`user_email#{email}`** (uniqueness) | `Users` primary **`user#{user_id}`** (padded id) and **`user_email#{email}`** index → `user_id` |
-| `GET /users/{id}` numeric | `Users` **`user#{id}`** | — |
-| `GET /users/{id}` non-numeric (email) | **`user_email#…`** then **`user#{id}`** | — |
+| `POST /auth/register` | `Users` **`user_email#{email}`** (uniqueness) | `Users` **`user#{user_id}`** (padded id) and **`user_email#{email}`** index → `user_id` |
+| `POST /auth/login` | `Users` **`user_email#{email}`** → **`user#{id}`** (Argon2id verify) | — (Redis token store) |
+| `POST /auth/login/google` | `Users` **`user_email#{email}`** | `Users` rows (auto-create if new) |
+| `POST /auth/token` | same as login | — |
+| `POST /auth/refresh` | Redis token store **`rt:{jti}`** | token store: old deleted, new written |
+| `POST /auth/logout` | — | token store: **`rt:{jti}`** deleted |
+| `GET /auth/me` | `Users` **`user#{id}`** | — |
+| `GET /auth/me/accounts` | `Accounts` prefix **`account#`**, filter by `user_id` | — |
+| `POST /auth/change-password` | `Users` **`user#{id}`** (Argon2id verify) | `Users` **`user#{id}`** (new hash) |
+| `POST /auth/forgot-password` | `Users` **`user_email#{email}`** | token store: **`pr:{sha256(token)}`** → `user_id` (TTL 30 min) |
+| `POST /auth/reset-password` | token store **`pr:{sha256(token)}`** | `Users` **`user#{id}`** (new hash); token store: delete |
 | `GET /accounts/{account_id}/balance` | `Accounts` **`account#{account_id}`** | — |
 | `PATCH /accounts/{account_id}/balance` | `Accounts` same row | `Accounts` same row (optimistic version) |
 
