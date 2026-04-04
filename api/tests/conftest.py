@@ -1,4 +1,9 @@
-"""Pytest configuration and fixtures for API tests."""
+"""Pytest configuration and fixtures for API tests.
+
+Auth tests run against CustomAuthService with the in-memory Bigtable mock and
+InMemoryTokenStore, regardless of the AUTH_PROVIDER env var. This ensures
+tests never hit real Bigtable or Redis.
+"""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +14,9 @@ from config import settings
 settings.use_local_db = True
 
 from database import bigtable as bt  # noqa: E402
+from database.redis import InMemoryTokenStore
+from services.auth_factory import get_auth_service, _get_store
+from services.custom_auth_service import CustomAuthService
 from main import app  # noqa: E402
 
 
@@ -21,10 +29,31 @@ def reset_bigtable():
 
 
 @pytest.fixture(scope="function")
-def client(reset_bigtable):
-    """Create a test client."""
+def token_store():
+    """Fresh in-memory token store per test."""
+    return InMemoryTokenStore()
+
+
+@pytest.fixture(scope="function")
+def client(token_store, reset_bigtable):
+    """Test client wired to CustomAuthService with in-memory Bigtable + token store."""
+
+    def override_get_store():
+        return token_store
+
+    app.dependency_overrides[_get_store] = override_get_store
+    app.dependency_overrides[get_auth_service] = lambda: CustomAuthService(store=token_store)
+
     with TestClient(app) as test_client:
         yield test_client
+
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="function")
+def auth_service(token_store):
+    """Direct access to CustomAuthService for service-layer testing."""
+    return CustomAuthService(store=token_store)
 
 
 @pytest.fixture

@@ -8,8 +8,10 @@ from fastapi.responses import HTMLResponse
 
 from config import settings
 from database import bigtable as bt
+from database import redis as rs
 from routers import (
     accounts,
+    auth,
     holdings,
     ledger,
     market_data,
@@ -17,9 +19,12 @@ from routers import (
     snapshots,
     tickers,
     transactions,
-    users,
     watchlists,
 )
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+from services.limiter import limiter
 
 
 @asynccontextmanager
@@ -35,7 +40,10 @@ async def lifespan(app: FastAPI):
             seed_bigtable(num_users=10, num_tickers=20)
     else:
         print("Bigtable initialized")
+    rs.get_token_store()
     yield
+
+    rs.cleanup()
     bt.cleanup()
 
 
@@ -46,10 +54,13 @@ app = FastAPI(
 ## Trading Platform API
 
 A high-performance trading platform API built with:
-- **Bigtable** for all data storage (users, accounts, tickers, market data, orders, holdings, ledger activity)
+- **Bigtable** for all data storage (users, accounts, tickers, market data, orders, holdings, transactions)
+- **Redis** for session state (refresh tokens, password reset tokens)
+
+### Auth Endpoints
+- `/auth` - Authentication (register/login/logout/refresh/me/password)
 
 ### User & Account Endpoints
-- `/users` - User authentication and management
 - `/accounts` - Trading account balance management with optimistic locking
 - `/tickers` - Stock ticker directory
 - `/watchlists` - User's stock watchlists
@@ -71,6 +82,11 @@ A high-performance trading platform API built with:
     redoc_url=None,  # Disable ReDoc
 )
 
+# Rate Limiting Setup
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
+
 # CORS Configuration
 app.add_middleware(
     CORSMiddleware,
@@ -80,7 +96,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(users.router)
+app.include_router(auth.router)
 app.include_router(accounts.router)
 app.include_router(tickers.router)
 app.include_router(watchlists.router)

@@ -16,12 +16,21 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "email-validator>=2.1.0",
     "faker>=40.1.2",
+    "passlib>=1.7.4",
+    "python-jose>=3.5.0",
+    "redis>=7.2.0",
+    "pyjwt>=2.11.0",
+    "resend>=0.8.0",
+    "argon2-cffi>=25.1.0",
+    "python-multipart>=0.0.22",
+    "requests>=2.31.0",
+    "slowapi>=0.1.9",
 ]
 
 [project.optional-dependencies]
 dev = [
     "ruff>=0.2.0",
-    "pytest>=8.0.0",
+    "pytest>=8.2.0",
     "httpx>=0.26.0",
 ]
 
