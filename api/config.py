@@ -46,16 +46,17 @@ class Settings(BaseSettings):
     # Backwards-compatible single JWT secret (optional)
     jwt_secret_key: str | None = None
 
-    # Auth provider: "supabase" (default) or "custom" (self-hosted JWT + Argon2)
-    auth_provider: str = "supabase"
+    # Auth provider: "custom" (default; self-hosted JWT + Argon2)
+    # As we're on NoSQL, Supabase has been removed.
+    auth_provider: str = "custom"
 
     # Supabase Configuration (required when auth_provider = "supabase")
-    supabase_url: str = ""
+    # supabase_url: str = ""
     # The "service_role" key from Supabase Dashboard > Settings > API Keys
     # (under "Legacy anon, service_role API keys" tab)
     # Required for admin operations (list users, update passwords, etc.)
     # The newer "Secret key" does NOT have sufficient admin permissions.
-    supabase_service_role_key: str = ""
+    # supabase_service_role_key: str = ""
 
     @model_validator(mode="after")
     def validate_secrets(self) -> "Settings":

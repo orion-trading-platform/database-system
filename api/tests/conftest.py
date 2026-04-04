@@ -1,17 +1,12 @@
 """Pytest configuration and fixtures for API tests.
 
-Auth tests run against CustomAuthService with an in-memory SQLite DB and
-InMemoryTokenStore, regardless of the AUTH_PROVIDER env var.  This ensures
-tests never hit real Supabase or Redis.
-
-Bigtable tests use the in-memory mock (USE_LOCAL_DB=true).
+Auth tests run against CustomAuthService with the in-memory Bigtable mock and
+InMemoryTokenStore, regardless of the AUTH_PROVIDER env var. This ensures
+tests never hit real Bigtable or Redis.
 """
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
 
 from config import settings
 
@@ -19,13 +14,10 @@ from config import settings
 settings.use_local_db = True
 
 from database import bigtable as bt  # noqa: E402
-from database.cloudsql import Base, get_db
 from database.redis import InMemoryTokenStore
 from services.auth_factory import get_auth_service, _get_store
 from services.custom_auth_service import CustomAuthService
 from main import app  # noqa: E402
-
-TEST_DATABASE_URL = "sqlite://"
 
 
 @pytest.fixture(autouse=True)
@@ -37,50 +29,20 @@ def reset_bigtable():
 
 
 @pytest.fixture(scope="function")
-def test_db():
-    """Create a fresh test database for each test."""
-    engine = create_engine(
-        TEST_DATABASE_URL,
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-    # Create all tables
-    Base.metadata.create_all(bind=engine)
-
-    db = TestingSessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
-        Base.metadata.drop_all(bind=engine)
-
-
-@pytest.fixture(scope="function")
 def token_store():
     """Fresh in-memory token store per test."""
     return InMemoryTokenStore()
 
 
 @pytest.fixture(scope="function")
-def client(test_db, token_store, reset_bigtable):
-    """Test client wired to CustomAuthService with test DB + in-memory token store."""
-
-    def override_get_db():
-        try:
-            yield test_db
-        finally:
-            pass
+def client(token_store, reset_bigtable):
+    """Test client wired to CustomAuthService with in-memory Bigtable + token store."""
 
     def override_get_store():
         return token_store
 
-    app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[_get_store] = override_get_store
-    app.dependency_overrides[get_auth_service] = lambda: CustomAuthService(
-        db=test_db, store=token_store
-    )
+    app.dependency_overrides[get_auth_service] = lambda: CustomAuthService(store=token_store)
 
     with TestClient(app) as test_client:
         yield test_client
@@ -89,9 +51,9 @@ def client(test_db, token_store, reset_bigtable):
 
 
 @pytest.fixture(scope="function")
-def auth_service(test_db, token_store):
+def auth_service(token_store):
     """Direct access to CustomAuthService for service-layer testing."""
-    return CustomAuthService(db=test_db, store=token_store)
+    return CustomAuthService(store=token_store)
 
 
 @pytest.fixture

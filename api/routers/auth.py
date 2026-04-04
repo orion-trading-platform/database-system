@@ -6,7 +6,9 @@ from fastapi import APIRouter, Depends, Response, status, Request
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
 from pydantic import BaseModel
 
+from database.bigtable import TABLE_ACCOUNTS, decode_float, decode_int, decode_string, parse_row_key, prefix_scan
 from models.schemas import (
+    BalanceRead,
     RegisterRequest,
     LoginRequest,
     TokenPair,
@@ -122,3 +124,29 @@ def reset_password(
 ):
     svc.reset_password(req.token, req.new_password)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _get_accounts_for_user(user_id: int) -> list[BalanceRead]:
+    """Scan Bigtable accounts and return all accounts belonging to the given user."""
+    rows = prefix_scan(TABLE_ACCOUNTS, b"account#")
+    accounts = []
+    for row_key, data in rows:
+        if decode_int(data.get("user_id", b"\x00" * 8)) == user_id:
+            parts = parse_row_key(row_key)
+            account_id = int(parts[1])
+            accounts.append(BalanceRead(
+                account_id=account_id,
+                balance=decode_float(data.get("balance", b"\x00" * 8)),
+                currency=decode_string(data.get("currency", b"USD")),
+                version=decode_int(data.get("version", b"\x00" * 8)),
+            ))
+    return accounts
+
+
+@router.get("/me/accounts", response_model=list[BalanceRead])
+def me_accounts(
+    token: str = Depends(oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+):
+    user = svc.get_current_user(token)
+    return _get_accounts_for_user(user.user_id)

@@ -25,7 +25,7 @@ class TestTradingFlow:
         # 3. Add ticker to watchlist (optionally protected)
         watchlist_response = client.post(
             f"/watchlists/{user_id}",
-            json={"ticker": sample_ticker_data.ticker_symbol},
+            json={"ticker": sample_ticker_data["ticker_symbol"]},
             headers=auth_headers,
         )
         assert watchlist_response.status_code == 201

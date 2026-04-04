@@ -8,7 +8,6 @@ from fastapi.responses import HTMLResponse
 
 from config import settings
 from database import bigtable as bt
-from database import cloudsql as sql
 from database import redis as rs
 from routers import (
     accounts,
@@ -20,12 +19,11 @@ from routers import (
     snapshots,
     tickers,
     transactions,
-    users,
     watchlists,
 )
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware  # <-- ADD THIS IMPORT
+from slowapi.middleware import SlowAPIMiddleware
 from services.limiter import limiter
 
 
@@ -46,7 +44,6 @@ async def lifespan(app: FastAPI):
     yield
 
     rs.cleanup()
-    sql.cleanup()
     bt.cleanup()
 
 
@@ -64,7 +61,6 @@ A high-performance trading platform API built with:
 - `/auth` - Authentication (register/login/logout/refresh/me/password)
 
 ### User & Account Endpoints
-- `/users` - User lookup by ID or email
 - `/accounts` - Trading account balance management with optimistic locking
 - `/tickers` - Stock ticker directory
 - `/watchlists` - User's stock watchlists
@@ -100,9 +96,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-#FIXME: auth stores users in CloudSQL and users store users in Bigtable
 app.include_router(auth.router)
-app.include_router(users.router)
 app.include_router(accounts.router)
 app.include_router(tickers.router)
 app.include_router(watchlists.router)

@@ -23,7 +23,6 @@ dependencies = [
     "resend>=0.8.0",
     "argon2-cffi>=25.1.0",
     "python-multipart>=0.0.22",
-    "supabase>=2.0.0",
     "requests>=2.31.0",
     "slowapi>=0.1.9",
 ]
