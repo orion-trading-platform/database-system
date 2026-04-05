@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import resend
 from config import settings
 
@@ -10,23 +12,22 @@ RESEND_API_KEY = settings.resend_api_key
 FROM_EMAIL = settings.from_email
 RESET_TTL_MINUTES = settings.reset_token_expire_minutes
 
+_EMAILS_DIR = Path(__file__).parent.parent / "emails"
+
 
 # ---- templates ----
 
-def _password_reset_html(token: str) -> str:
-    return f"""
-    <h1>Password Reset Request</h1>
-    <p>Enter the code below to reset your password.
-       This code expires in {RESET_TTL_MINUTES} minutes.</p>
-    <p style="font-size:1.4em;letter-spacing:0.1em;font-family:monospace;"><strong>{token}</strong></p>
-    <p>If you didn't request this, please ignore this email.</p>
-    """
+def _load_template(name: str, **replacements: str) -> str:
+    html = (_EMAILS_DIR / f"{name}.html").read_text()
+    for key, val in replacements.items():
+        html = html.replace(f"{{{{{key}}}}}", val)
+    return html
 
 
 # ---- public API ----
 
 def send_password_reset_email(email: str, token: str) -> None:
-    """Send a password-reset email via Resend.
+    """Send a password_reset email via Resend.
 
     Falls back to printing the token if RESEND_API_KEY is not configured.
     """
@@ -42,7 +43,7 @@ def send_password_reset_email(email: str, token: str) -> None:
                 "from": FROM_EMAIL,
                 "to": [email],
                 "subject": "Reset Your Password",
-                "html": _password_reset_html(token),
+                "html": _load_template("password_reset", reset_token=token, expire_minutes=str(RESET_TTL_MINUTES)),
             }
         )
         print(f"[RESET EMAIL] Successfully sent to {email}")

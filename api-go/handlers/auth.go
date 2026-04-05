@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -22,15 +23,18 @@ import (
 	"trading-platform-api-go/models"
 )
 
+//go:embed emails/password_reset.html
+var passwordResetTemplate string
+
 // AuthHandler handles all /auth endpoints.
 type AuthHandler struct {
-	Rows             bigtableRows
-	Tokens           TokenStore
-	AccessSecret     []byte
-	RefreshSecret    []byte
-	AccessExpiry     time.Duration
-	RefreshExpiry    time.Duration
-	ResetExpiry      time.Duration
+	Rows               bigtableRows
+	Tokens             TokenStore
+	AccessSecret       []byte
+	RefreshSecret      []byte
+	AccessExpiry       time.Duration
+	RefreshExpiry      time.Duration
+	ResetExpiry        time.Duration
 	ResendAPIKey       string
 	ResetPasswordURL   string
 	FromEmail          string
@@ -270,10 +274,13 @@ func (h *AuthHandler) createUser(ctx context.Context, email, passwordHash string
 
 func userReadFromData(uid int64, data map[string][]byte) models.UserRead {
 	createdAt := database.DecodeInt(data["created_at"])
+	passwordHash := database.DecodeString(data["password_hash"])
 	return models.UserRead{
-		UserID:    uid,
-		Email:     database.DecodeString(data["email"]),
-		CreatedAt: time.UnixMicro(createdAt).UTC().Format(time.RFC3339),
+		UserID:            uid,
+		Email:             database.DecodeString(data["email"]),
+		CreatedAt:         time.UnixMicro(createdAt).UTC().Format(time.RFC3339),
+		HasPassword:       passwordHash != "" && passwordHash != googleOAuthNoPassword,
+		ProfilePictureURL: database.DecodeString(data["profile_picture_url"]),
 	}
 }
 
@@ -394,7 +401,7 @@ func (h *AuthHandler) LoginGoogle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	email, err := fetchGoogleEmail(req.GoogleAccessToken)
+	email, pictureURL, err := fetchGoogleInfo(req.GoogleAccessToken)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "Invalid Google token")
 		return
@@ -413,6 +420,18 @@ func (h *AuthHandler) LoginGoogle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+	}
+
+	// Update picture URL on every Google login (re-write full row to work in local mode).
+	userKey := database.CreateRowKey("user", uid)
+	existingData, _ := h.Rows.ReadRow(r.Context(), database.TableUsers, userKey)
+	if existingData != nil {
+		_ = h.Rows.WriteRow(r.Context(), database.TableUsers, userKey, map[string]interface{}{
+			"email":               database.DecodeString(existingData["email"]),
+			"password_hash":       database.DecodeString(existingData["password_hash"]),
+			"created_at":          database.DecodeInt(existingData["created_at"]),
+			"profile_picture_url": pictureURL,
+		})
 	}
 
 	pair, err := h.mintTokenPair(r.Context(), uid)
@@ -614,6 +633,56 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// SetPassword handles POST /auth/set-password — for Google OAuth users adding a password.
+func (h *AuthHandler) SetPassword(w http.ResponseWriter, r *http.Request) {
+	uid, _ := UserIDFromCtx(r.Context())
+
+	var req models.SetPasswordRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	if !validatePassword(req.NewPassword) {
+		writeError(w, http.StatusBadRequest, "New password must be 8-128 characters")
+		return
+	}
+
+	userKey := database.CreateRowKey("user", uid)
+	data, err := h.Rows.ReadRow(r.Context(), database.TableUsers, userKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if data == nil {
+		writeError(w, http.StatusNotFound, "User not found")
+		return
+	}
+
+	currentHash := database.DecodeString(data["password_hash"])
+	if currentHash != googleOAuthNoPassword {
+		writeError(w, http.StatusBadRequest, "Password already set, use change-password instead")
+		return
+	}
+
+	newHash, err := hashPassword(req.NewPassword)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Failed to hash password")
+		return
+	}
+
+	email := database.DecodeString(data["email"])
+	createdAt := database.DecodeInt(data["created_at"])
+	if err := h.Rows.WriteRow(r.Context(), database.TableUsers, userKey, map[string]interface{}{
+		"email":         email,
+		"password_hash": newHash,
+		"created_at":    createdAt,
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // ForgotPassword handles POST /auth/forgot-password
 func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	var req models.ForgotPasswordRequest
@@ -644,7 +713,7 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	storeKey := fmt.Sprintf("pr:%s", sha256hex(rawToken))
 	_ = h.Tokens.Set(r.Context(), storeKey, strconv.FormatInt(uid, 10), h.ResetExpiry)
 
-	_ = sendPasswordResetEmail(h.ResendAPIKey, h.FromEmail, req.Email, rawToken)
+	_ = sendPasswordResetEmail(h.ResendAPIKey, h.FromEmail, req.Email, rawToken, int(h.ResetExpiry.Minutes()))
 }
 
 // ResetPassword handles POST /auth/reset-password
@@ -721,32 +790,33 @@ func (h *AuthHandler) mintTokenPair(ctx context.Context, userID int64) (models.T
 	}, nil
 }
 
-func fetchGoogleEmail(googleToken string) (string, error) {
+func fetchGoogleInfo(googleToken string) (email, pictureURL string, err error) {
 	req, err := http.NewRequest("GET", "https://www.googleapis.com/oauth2/v3/userinfo", nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+googleToken)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("google returned %d", resp.StatusCode)
+		return "", "", fmt.Errorf("google returned %d", resp.StatusCode)
 	}
 
 	var info struct {
-		Email string `json:"email"`
+		Email   string `json:"email"`
+		Picture string `json:"picture"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if info.Email == "" {
-		return "", fmt.Errorf("no email in Google response")
+		return "", "", fmt.Errorf("no email in Google response")
 	}
-	return info.Email, nil
+	return info.Email, info.Picture, nil
 }
 
 func verifyRecaptcha(secretKey, token string) error {
@@ -769,20 +839,15 @@ func verifyRecaptcha(secretKey, token string) error {
 	return nil
 }
 
-func sendPasswordResetEmail(apiKey, fromEmail, toEmail, token string) error {
+func sendPasswordResetEmail(apiKey, fromEmail, toEmail, token string, expireMinutes int) error {
 	if apiKey == "" {
 		// No API key configured — print to stdout for local dev (mirrors Python behavior).
 		fmt.Printf("Password reset token for %s: %s\n", toEmail, token)
 		return nil
 	}
 
-	html := fmt.Sprintf(
-		`<h1>Password Reset Request</h1>`+
-			`<p>Enter the code below to reset your password. This code expires in 30 minutes.</p>`+
-			`<p style="font-size:1.4em;letter-spacing:0.1em;font-family:monospace;"><strong>%s</strong></p>`+
-			`<p>If you didn't request this, please ignore this email.</p>`,
-		token,
-	)
+	html := strings.ReplaceAll(passwordResetTemplate, "{{reset_token}}", token)
+	html = strings.ReplaceAll(html, "{{expire_minutes}}", strconv.Itoa(expireMinutes))
 	body := map[string]interface{}{
 		"from":    fromEmail,
 		"to":      []string{toEmail},

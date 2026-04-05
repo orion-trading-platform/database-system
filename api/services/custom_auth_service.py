@@ -53,10 +53,14 @@ def _norm(email: str) -> str:
 def _data_to_auth_user(user_id: int, data: dict) -> AuthUser:
     created_at_us = decode_int(data.get("created_at", b"\x00" * 8))
     created_at = datetime.fromtimestamp(created_at_us / 1_000_000, tz=UTC).isoformat()
+    password_hash = decode_string(data.get("password_hash", b""))
+    picture_url = decode_string(data.get("profile_picture_url", b"")) or None
     return AuthUser(
         user_id=user_id,
         email=decode_string(data.get("email", b"")),
         created_at=created_at,
+        has_password=bool(password_hash) and password_hash != "GOOGLE_OAUTH_NO_PASSWORD",
+        profile_picture_url=picture_url,
     )
 
 
@@ -189,10 +193,19 @@ class CustomAuthService(AuthService):
         google_email = _norm(info.get("email", ""))
         if not google_email:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google account has no email")
+        picture_url = info.get("picture", "")
 
         result = self._user_by_email(google_email)
         if result:
-            uid, _ = result
+            uid, data = result
+            # Update picture URL on every Google login (re-write full row to work in local mode)
+            user_key = create_row_key("user", uid)
+            write_row(TABLE_USERS, user_key, {
+                "email": decode_string(data.get("email", b"")),
+                "password_hash": decode_string(data.get("password_hash", b"")),
+                "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
+                "profile_picture_url": picture_url,
+            })
         else:
             uid = int(time.time() * 1_000_000)
             created_at = uid
@@ -202,6 +215,7 @@ class CustomAuthService(AuthService):
                 "email": google_email,
                 "password_hash": "GOOGLE_OAUTH_NO_PASSWORD",
                 "created_at": created_at,
+                "profile_picture_url": picture_url,
             })
             write_row(TABLE_USERS, email_key, {"user_id": uid})
 
@@ -243,6 +257,23 @@ class CustomAuthService(AuthService):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
         if not pwd_context.verify(current_password, decode_string(data.get("password_hash", b""))):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect password")
+        _validate_password(new_password)
+        user_key = create_row_key("user", uid)
+        write_row(TABLE_USERS, user_key, {
+            "email": decode_string(data.get("email", b"")),
+            "password_hash": pwd_context.hash(new_password),
+            "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
+        })
+
+    def set_password(self, access_token: str, new_password: str) -> None:
+        payload = _decode_access(access_token)
+        uid = int(payload["sub"])
+        data = self._user_by_id(uid)
+        if not data:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+        current_hash = decode_string(data.get("password_hash", b""))
+        if current_hash != "GOOGLE_OAUTH_NO_PASSWORD":
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password already set, use change-password instead")
         _validate_password(new_password)
         user_key = create_row_key("user", uid)
         write_row(TABLE_USERS, user_key, {

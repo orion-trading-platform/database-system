@@ -352,9 +352,9 @@ class TestForgotResetPassword:
         _register(client)
         client.post("/auth/forgot-password", json={"email": USER_EMAIL})
 
-        # Verify the store recorded exactly one password-reset token
+        # Verify the store recorded exactly one password_reset token
         pr_keys = [k for k in token_store._data if k.startswith("pr:")]
-        assert len(pr_keys) == 1, "Expected exactly one password-reset token in store"
+        assert len(pr_keys) == 1, "Expected exactly one password_reset token in store"
 
         # A bogus token is still rejected
         resp = client.post(

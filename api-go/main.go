@@ -89,6 +89,7 @@ func main() {
 			r.Get("/me", authH.GetMe)
 			r.Get("/me/accounts", authH.GetMyAccounts)
 			r.Post("/change-password", authH.ChangePassword)
+			r.Post("/set-password", authH.SetPassword)
 		})
 	})
 
