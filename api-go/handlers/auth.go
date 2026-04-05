@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -30,9 +31,10 @@ type AuthHandler struct {
 	AccessExpiry     time.Duration
 	RefreshExpiry    time.Duration
 	ResetExpiry      time.Duration
-	ResendAPIKey     string
-	ResetPasswordURL string
-	FromEmail        string
+	ResendAPIKey       string
+	ResetPasswordURL   string
+	FromEmail          string
+	RecaptchaSecretKey string
 }
 
 // Argon2id parameters — must match Python passlib defaults for cross-backend hash compatibility.
@@ -310,6 +312,10 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
+	if err := verifyRecaptcha(h.RecaptchaSecretKey, req.RecaptchaToken); err != nil {
+		writeError(w, http.StatusBadRequest, "reCAPTCHA verification failed")
+		return
+	}
 	req.Email = normalizeEmail(req.Email)
 	if req.Email == "" {
 		writeError(w, http.StatusBadRequest, "Email is required")
@@ -348,6 +354,10 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	var req models.LoginRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	if err := verifyRecaptcha(h.RecaptchaSecretKey, req.RecaptchaToken); err != nil {
+		writeError(w, http.StatusBadRequest, "reCAPTCHA verification failed")
 		return
 	}
 	req.Email = normalizeEmail(req.Email)
@@ -611,6 +621,10 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
 		return
 	}
+	if err := verifyRecaptcha(h.RecaptchaSecretKey, req.RecaptchaToken); err != nil {
+		writeError(w, http.StatusBadRequest, "reCAPTCHA verification failed")
+		return
+	}
 	req.Email = normalizeEmail(req.Email)
 
 	uid, userData, err := h.lookupUserByEmail(r.Context(), req.Email)
@@ -626,12 +640,11 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Generate a secure random token.
-	rawToken := randomHex(48)
+	rawToken := randomHex(8)
 	storeKey := fmt.Sprintf("pr:%s", sha256hex(rawToken))
 	_ = h.Tokens.Set(r.Context(), storeKey, strconv.FormatInt(uid, 10), h.ResetExpiry)
 
-	resetLink := fmt.Sprintf("%s?token=%s", h.ResetPasswordURL, rawToken)
-	_ = sendPasswordResetEmail(h.ResendAPIKey, h.FromEmail, req.Email, resetLink)
+	_ = sendPasswordResetEmail(h.ResendAPIKey, h.FromEmail, req.Email, rawToken)
 }
 
 // ResetPassword handles POST /auth/reset-password
@@ -736,18 +749,45 @@ func fetchGoogleEmail(googleToken string) (string, error) {
 	return info.Email, nil
 }
 
-func sendPasswordResetEmail(apiKey, fromEmail, toEmail, resetLink string) error {
+func verifyRecaptcha(secretKey, token string) error {
+	if secretKey == "" {
+		return nil // bypass in local dev
+	}
+	resp, err := http.PostForm("https://www.google.com/recaptcha/api/siteverify",
+		url.Values{"secret": {secretKey}, "response": {token}})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var result struct {
+		Success bool `json:"success"`
+	}
+	json.NewDecoder(resp.Body).Decode(&result)
+	if !result.Success {
+		return fmt.Errorf("recaptcha failed")
+	}
+	return nil
+}
+
+func sendPasswordResetEmail(apiKey, fromEmail, toEmail, token string) error {
 	if apiKey == "" {
 		// No API key configured — print to stdout for local dev (mirrors Python behavior).
-		fmt.Printf("Password reset link for %s: %s\n", toEmail, resetLink)
+		fmt.Printf("Password reset token for %s: %s\n", toEmail, token)
 		return nil
 	}
 
+	html := fmt.Sprintf(
+		`<h1>Password Reset Request</h1>`+
+			`<p>Enter the code below to reset your password. This code expires in 30 minutes.</p>`+
+			`<p style="font-size:1.4em;letter-spacing:0.1em;font-family:monospace;"><strong>%s</strong></p>`+
+			`<p>If you didn't request this, please ignore this email.</p>`,
+		token,
+	)
 	body := map[string]interface{}{
 		"from":    fromEmail,
 		"to":      []string{toEmail},
-		"subject": "Password Reset",
-		"html":    fmt.Sprintf("<p>Click <a href=\"%s\">here</a> to reset your password. This link expires in 30 minutes.</p>", resetLink),
+		"subject": "Reset Your Password",
+		"html":    html,
 	}
 	bodyBytes, _ := json.Marshal(body)
 
@@ -763,5 +803,9 @@ func sendPasswordResetEmail(apiKey, fromEmail, toEmail, resetLink string) error 
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		respBody, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("resend returned %d: %s", resp.StatusCode, string(respBody))
+	}
 	return nil
 }

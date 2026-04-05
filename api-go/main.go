@@ -70,9 +70,10 @@ func main() {
 		AccessExpiry:     time.Duration(cfg.AccessTokenExpireMinutes) * time.Minute,
 		RefreshExpiry:    time.Duration(cfg.RefreshTokenExpireDays) * 24 * time.Hour,
 		ResetExpiry:      time.Duration(cfg.ResetTokenExpireMinutes) * time.Minute,
-		ResendAPIKey:     cfg.ResendAPIKey,
-		ResetPasswordURL: cfg.ResetPasswordURL,
-		FromEmail:        cfg.FromEmail,
+		ResendAPIKey:       cfg.ResendAPIKey,
+		ResetPasswordURL:   cfg.ResetPasswordURL,
+		FromEmail:          cfg.FromEmail,
+		RecaptchaSecretKey: cfg.RecaptchaSecretKey,
 	}
 	r.Route("/auth", func(r chi.Router) {
 		r.Post("/register", authH.Register)
