@@ -37,11 +37,13 @@ class AccessToken(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+    recaptcha_token: str | None = None
 
 
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8)
+    recaptcha_token: str | None = None
 
 
 class ChangePasswordRequest(BaseModel):
@@ -55,6 +57,7 @@ class RefreshRequest(BaseModel):
 
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
+    recaptcha_token: str | None = None
 
 
 class ResetPasswordRequest(BaseModel):

@@ -23,6 +23,7 @@ type Config struct {
 	ResendAPIKey             string
 	ResetPasswordURL         string
 	FromEmail                string
+	RecaptchaSecretKey       string
 }
 
 // LoadConfig reads configuration from environment variables.
@@ -44,9 +45,9 @@ func LoadConfig() *Config {
 		RedisURL: getEnv("REDIS_URL", "redis://localhost:6379/0"),
 		UseRedis: getEnvBoolPtr("USE_REDIS"),
 
-		ResendAPIKey:     getEnv("RESEND_API_KEY", ""),
-		ResetPasswordURL: getEnv("RESET_PASSWORD_URL", "http://localhost:3000/reset-password"),
-		FromEmail:        getEnv("FROM_EMAIL", "noreply@example.com"),
+		ResendAPIKey:       getEnv("RESEND_API_KEY", ""),
+		FromEmail:          getEnv("FROM_EMAIL", "noreply@example.com"),
+		RecaptchaSecretKey: getEnv("RECAPTCHA_SECRET_KEY", ""),
 	}
 	return cfg
 }

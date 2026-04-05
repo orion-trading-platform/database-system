@@ -40,8 +40,8 @@ class Settings(BaseSettings):
 
     # Email / reset config
     resend_api_key: str | None = None
-    reset_password_url: str = "http://localhost:3000/reset-password"
     from_email: str = "noreply@example.com"
+    recaptcha_secret_key: str | None = None
 
     # Backwards-compatible single JWT secret (optional)
     jwt_secret_key: str | None = None

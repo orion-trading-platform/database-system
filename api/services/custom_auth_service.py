@@ -257,7 +257,7 @@ class CustomAuthService(AuthService):
             print(f"[RESET DEBUG] Forgot password requested for unknown email: {_norm(email)}")
             return
         uid, _ = result
-        raw_token = secrets.token_urlsafe(48)
+        raw_token = secrets.token_hex(8)
         token_hash = _sha256(raw_token)
         ttl = RESET_TTL_MINUTES * 60
         self._store.setex(f"pr:{token_hash}", ttl, str(uid))

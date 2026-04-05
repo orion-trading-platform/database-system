@@ -8,18 +8,17 @@ from config import settings
 # ---- config ----
 RESEND_API_KEY = settings.resend_api_key
 FROM_EMAIL = settings.from_email
-RESET_PASSWORD_URL = settings.reset_password_url
 RESET_TTL_MINUTES = settings.reset_token_expire_minutes
 
 
 # ---- templates ----
 
-def _password_reset_html(reset_url: str) -> str:
+def _password_reset_html(token: str) -> str:
     return f"""
     <h1>Password Reset Request</h1>
-    <p>Click the link below to reset your password.
-       This link expires in {RESET_TTL_MINUTES} minutes.</p>
-    <p><a href="{reset_url}">Reset Password</a></p>
+    <p>Enter the code below to reset your password.
+       This code expires in {RESET_TTL_MINUTES} minutes.</p>
+    <p style="font-size:1.4em;letter-spacing:0.1em;font-family:monospace;"><strong>{token}</strong></p>
     <p>If you didn't request this, please ignore this email.</p>
     """
 
@@ -37,14 +36,13 @@ def send_password_reset_email(email: str, token: str) -> None:
         return
 
     resend.api_key = RESEND_API_KEY
-    reset_url = f"{RESET_PASSWORD_URL}?token={token}"
     try:
         resend.Emails.send(
             {
                 "from": FROM_EMAIL,
-                "to": email,
+                "to": [email],
                 "subject": "Reset Your Password",
-                "html": _password_reset_html(reset_url),
+                "html": _password_reset_html(token),
             }
         )
         print(f"[RESET EMAIL] Successfully sent to {email}")

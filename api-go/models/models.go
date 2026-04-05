@@ -2,13 +2,15 @@ package models
 
 // Auth request types
 type RegisterRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Email          string `json:"email"`
+	Password       string `json:"password"`
+	RecaptchaToken string `json:"recaptcha_token"`
 }
 
 type LoginRequest struct {
-	Email    string `json:"email"`
-	Password string `json:"password"`
+	Email          string `json:"email"`
+	Password       string `json:"password"`
+	RecaptchaToken string `json:"recaptcha_token"`
 }
 
 type RefreshRequest struct {
@@ -21,7 +23,8 @@ type ChangePasswordRequest struct {
 }
 
 type ForgotPasswordRequest struct {
-	Email string `json:"email"`
+	Email          string `json:"email"`
+	RecaptchaToken string `json:"recaptcha_token"`
 }
 
 type ResetPasswordRequest struct {

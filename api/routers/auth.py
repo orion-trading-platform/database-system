@@ -20,13 +20,20 @@ from models.schemas import (
 )
 from services.auth_service import AuthService, AuthUser
 from services.auth_factory import get_auth_service
+from services.captcha import verify_recaptcha
 from services.limiter import limiter
+from config import settings
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 
 # --- helpers ---
+
+def _check_recaptcha(token: str | None) -> None:
+    if settings.recaptcha_secret_key and not verify_recaptcha(token or ""):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "reCAPTCHA verification failed")
+
 
 def _user_read(u: AuthUser) -> dict:
     """Convert an AuthUser dataclass into a dict matching the UserRead schema."""
@@ -42,6 +49,7 @@ class GoogleLoginRequest(BaseModel):
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 @limiter.limit("5/minute")
 def register(request: Request, response: Response, req: RegisterRequest, svc: AuthService = Depends(get_auth_service)):
+    _check_recaptcha(req.recaptcha_token)
     user = svc.register(req.email, req.password)
     return _user_read(user)
 
@@ -49,6 +57,7 @@ def register(request: Request, response: Response, req: RegisterRequest, svc: Au
 @router.post("/login", response_model=TokenPair)
 @limiter.limit("10/minute")
 def login(request: Request, response: Response, req: LoginRequest, svc: AuthService = Depends(get_auth_service)):
+    _check_recaptcha(req.recaptcha_token)
     result = svc.login(req.email, req.password)
     return TokenPair(access_token=result.access_token, refresh_token=result.refresh_token)
 
@@ -111,6 +120,7 @@ def forgot_password(
     req: ForgotPasswordRequest,
     svc: AuthService = Depends(get_auth_service),
 ):
+    _check_recaptcha(req.recaptcha_token)
     svc.forgot_password(req.email)
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
