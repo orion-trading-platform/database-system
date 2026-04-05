@@ -38,6 +38,10 @@ async def lifespan(app: FastAPI):
             from seed import seed_bigtable
 
             seed_bigtable(num_users=10, num_tickers=20)
+
+            from seed_full_coverage import seed as seed_coverage
+
+            seed_coverage()
     else:
         print("Bigtable initialized")
     rs.get_token_store()
