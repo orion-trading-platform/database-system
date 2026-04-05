@@ -77,3 +77,22 @@ cd api-go
 go test ./...
 go run .
 ```
+
+### Email Templates
+
+Transactional email HTML lives in two places:
+
+| Path | Used by |
+|---|---|
+| `api/emails/` | Python — loaded at runtime via `pathlib` |
+| `api-go/handlers/emails/` | Go — embedded into the binary at compile time via `//go:embed` |
+
+Both directories hold identical files. Templates are authored in the frontend repo at `comp413frontend/packages/transactional/emails/` using react-email, then exported to HTML and committed here.
+
+To update a template:
+1. Edit the `.tsx` file in `comp413frontend/packages/transactional/emails/`
+2. Run `npm run export` from `packages/transactional/`
+3. Copy the output from `out/` into **both** directories above
+4. Commit the updated `.html` files in this repo
+
+Dynamic values (e.g. reset token, expiry time) are injected as `{{placeholder}}` strings — the backends substitute them before calling Resend.

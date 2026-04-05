@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -22,15 +23,18 @@ import (
 	"trading-platform-api-go/models"
 )
 
+//go:embed emails/password_reset.html
+var passwordResetTemplate string
+
 // AuthHandler handles all /auth endpoints.
 type AuthHandler struct {
-	Rows             bigtableRows
-	Tokens           TokenStore
-	AccessSecret     []byte
-	RefreshSecret    []byte
-	AccessExpiry     time.Duration
-	RefreshExpiry    time.Duration
-	ResetExpiry      time.Duration
+	Rows               bigtableRows
+	Tokens             TokenStore
+	AccessSecret       []byte
+	RefreshSecret      []byte
+	AccessExpiry       time.Duration
+	RefreshExpiry      time.Duration
+	ResetExpiry        time.Duration
 	ResendAPIKey       string
 	ResetPasswordURL   string
 	FromEmail          string
@@ -709,7 +713,7 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	storeKey := fmt.Sprintf("pr:%s", sha256hex(rawToken))
 	_ = h.Tokens.Set(r.Context(), storeKey, strconv.FormatInt(uid, 10), h.ResetExpiry)
 
-	_ = sendPasswordResetEmail(h.ResendAPIKey, h.FromEmail, req.Email, rawToken)
+	_ = sendPasswordResetEmail(h.ResendAPIKey, h.FromEmail, req.Email, rawToken, int(h.ResetExpiry.Minutes()))
 }
 
 // ResetPassword handles POST /auth/reset-password
@@ -835,20 +839,15 @@ func verifyRecaptcha(secretKey, token string) error {
 	return nil
 }
 
-func sendPasswordResetEmail(apiKey, fromEmail, toEmail, token string) error {
+func sendPasswordResetEmail(apiKey, fromEmail, toEmail, token string, expireMinutes int) error {
 	if apiKey == "" {
 		// No API key configured — print to stdout for local dev (mirrors Python behavior).
 		fmt.Printf("Password reset token for %s: %s\n", toEmail, token)
 		return nil
 	}
 
-	html := fmt.Sprintf(
-		`<h1>Password Reset Request</h1>`+
-			`<p>Enter the code below to reset your password. This code expires in 30 minutes.</p>`+
-			`<p style="font-size:1.4em;letter-spacing:0.1em;font-family:monospace;"><strong>%s</strong></p>`+
-			`<p>If you didn't request this, please ignore this email.</p>`,
-		token,
-	)
+	html := strings.ReplaceAll(passwordResetTemplate, "{{reset_token}}", token)
+	html = strings.ReplaceAll(html, "{{expire_minutes}}", strconv.Itoa(expireMinutes))
 	body := map[string]interface{}{
 		"from":    fromEmail,
 		"to":      []string{toEmail},
