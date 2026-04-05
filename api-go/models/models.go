@@ -38,9 +38,15 @@ type GoogleLoginRequest struct {
 
 // Auth response types
 type UserRead struct {
-	UserID    int64  `json:"user_id"`
-	Email     string `json:"email"`
-	CreatedAt string `json:"created_at"`
+	UserID             int64  `json:"user_id"`
+	Email              string `json:"email"`
+	CreatedAt          string `json:"created_at"`
+	HasPassword        bool   `json:"has_password"`
+	ProfilePictureURL  string `json:"profile_picture_url,omitempty"`
+}
+
+type SetPasswordRequest struct {
+	NewPassword string `json:"new_password"`
 }
 
 type TokenPair struct {

@@ -19,8 +19,14 @@ class UserRead(BaseModel):
     user_id: int
     email: str
     created_at: datetime
+    has_password: bool = True
+    profile_picture_url: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class SetPasswordRequest(BaseModel):
+    new_password: str = Field(min_length=8)
 
 
 class TokenPair(BaseModel):

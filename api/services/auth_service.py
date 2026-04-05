@@ -18,6 +18,8 @@ class AuthUser:
     user_id: int
     email: str
     created_at: str  # ISO-8601 string for easy serialisation
+    has_password: bool = True
+    profile_picture_url: str | None = None
 
 
 @dataclass
@@ -73,6 +75,11 @@ class AuthService(ABC):
     def change_password(
         self, access_token: str, current_password: str, new_password: str
     ) -> None:
+        ...
+
+    @abstractmethod
+    def set_password(self, access_token: str, new_password: str) -> None:
+        """Set initial password for a Google OAuth user (no existing password)."""
         ...
 
     @abstractmethod

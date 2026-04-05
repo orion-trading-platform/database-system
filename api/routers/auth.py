@@ -14,6 +14,7 @@ from models.schemas import (
     TokenPair,
     RefreshRequest,
     ChangePasswordRequest,
+    SetPasswordRequest,
     ForgotPasswordRequest,
     ResetPasswordRequest,
     UserRead,
@@ -37,7 +38,13 @@ def _check_recaptcha(token: str | None) -> None:
 
 def _user_read(u: AuthUser) -> dict:
     """Convert an AuthUser dataclass into a dict matching the UserRead schema."""
-    return {"user_id": u.user_id, "email": u.email, "created_at": u.created_at}
+    return {
+        "user_id": u.user_id,
+        "email": u.email,
+        "created_at": u.created_at,
+        "has_password": u.has_password,
+        "profile_picture_url": u.profile_picture_url,
+    }
 
 
 class GoogleLoginRequest(BaseModel):
@@ -98,6 +105,18 @@ def me(
 ):
     user = svc.get_current_user(token)
     return _user_read(user)
+
+
+@router.post("/set-password", status_code=status.HTTP_204_NO_CONTENT)
+def set_password(
+    request: Request,
+    response: Response,
+    req: SetPasswordRequest,
+    token: str = Depends(oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+):
+    svc.set_password(token, req.new_password)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
