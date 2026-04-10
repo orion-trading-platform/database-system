@@ -15,6 +15,11 @@ cd api
 
 cp .env.example .env   # optional unless you change defaults or use GCP
 
+# IMPORTANT: You must generate secure JWT secrets for the API to start.
+# Run these commands and paste the output into your .env file:
+# python3 -c "import secrets; print(f'ACCESS_SECRET_KEY={secrets.token_hex(32)}')"
+# python3 -c "import secrets; print(f'REFRESH_SECRET_KEY={secrets.token_hex(32)}')"
+
 uv sync
 
 # Optional: seed with explicit counts. On first startup the app also auto-seeds
