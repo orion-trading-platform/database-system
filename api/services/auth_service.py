@@ -15,7 +15,7 @@ from dataclasses import dataclass
 class AuthUser:
     """Canonical user representation returned by every auth service."""
 
-    user_id: int
+    user_id: str
     email: str
     created_at: str  # ISO-8601 string for easy serialisation
     has_password: bool = True

@@ -50,7 +50,7 @@ def _norm(email: str) -> str:
     return email.strip().lower()
 
 
-def _data_to_auth_user(user_id: int, data: dict) -> AuthUser:
+def _data_to_auth_user(user_id: str, data: dict) -> AuthUser:
     created_at_us = decode_int(data.get("created_at", b"\x00" * 8))
     created_at = datetime.fromtimestamp(created_at_us / 1_000_000, tz=UTC).isoformat()
     password_hash = decode_string(data.get("password_hash", b""))
@@ -64,9 +64,9 @@ def _data_to_auth_user(user_id: int, data: dict) -> AuthUser:
     )
 
 
-def _mint_access(user_id: int) -> str:
+def _mint_access(user_id: str) -> str:
     payload = {
-        "sub": str(user_id),
+        "sub": user_id,
         "type": "access",
         "exp": _now() + ACCESS_TTL,
         "iat": _now(),
@@ -75,12 +75,12 @@ def _mint_access(user_id: int) -> str:
     return jwt.encode(payload, ACCESS_SECRET, algorithm=ALGORITHM)
 
 
-def _mint_refresh(user_id: int) -> tuple[str, str, int]:
+def _mint_refresh(user_id: str) -> tuple[str, str, int]:
     jti = uuid4().hex
     exp = _now() + REFRESH_TTL
     ttl = int(REFRESH_TTL.total_seconds())
     payload = {
-        "sub": str(user_id),
+        "sub": user_id,
         "type": "refresh",
         "exp": exp,
         "iat": _now(),
@@ -123,23 +123,23 @@ class CustomAuthService(AuthService):
     def __init__(self, store: TokenStore):
         self._store = store
 
-    def _user_by_email(self, email: str) -> tuple[int, dict] | None:
+    def _user_by_email(self, email: str) -> tuple[str, dict] | None:
         email_key = f"user_email#{email}".encode()
         index_data = read_row(TABLE_USERS, email_key)
         if not index_data:
             return None
-        uid = decode_int(index_data.get("user_id", b"\x00" * 8))
+        uid = decode_string(index_data.get("user_id", b""))
         user_key = create_row_key("user", uid)
         data = read_row(TABLE_USERS, user_key)
         if not data:
             return None
         return uid, data
 
-    def _user_by_id(self, uid: int) -> dict | None:
+    def _user_by_id(self, uid: str) -> dict | None:
         user_key = create_row_key("user", uid)
         return read_row(TABLE_USERS, user_key)
 
-    def _issue_tokens(self, user_id: int) -> TokenPairResult:
+    def _issue_tokens(self, user_id: str) -> TokenPairResult:
         access = _mint_access(user_id)
         refresh, jti, ttl = _mint_refresh(user_id)
         self._store.setex(f"rt:{jti}", ttl, _sha256(refresh))
@@ -153,8 +153,8 @@ class CustomAuthService(AuthService):
         if read_row(TABLE_USERS, email_key):
             raise HTTPException(status.HTTP_409_CONFLICT, "Email already registered")
 
-        user_id = int(time.time() * 1_000_000)
-        created_at = user_id
+        user_id = str(int(time.time() * 1_000_000))
+        created_at = int(user_id)
 
         user_key = create_row_key("user", user_id)
         write_row(TABLE_USERS, user_key, {
@@ -207,9 +207,9 @@ class CustomAuthService(AuthService):
                 "profile_picture_url": picture_url,
             })
         else:
-            uid = int(time.time() * 1_000_000)
-            created_at = uid
-            user_key = create_row_key("user", uid)
+            user_id = str(int(time.time() * 1_000_000))
+            created_at = int(user_id)
+            user_key = create_row_key("user", user_id)
             email_key = f"user_email#{google_email}".encode()
             write_row(TABLE_USERS, user_key, {
                 "email": google_email,
@@ -217,13 +217,14 @@ class CustomAuthService(AuthService):
                 "created_at": created_at,
                 "profile_picture_url": picture_url,
             })
-            write_row(TABLE_USERS, email_key, {"user_id": uid})
+            write_row(TABLE_USERS, email_key, {"user_id": user_id})
+            uid = user_id
 
         return self._issue_tokens(uid)
 
     def refresh(self, refresh_token: str) -> TokenPairResult:
         payload = _decode_refresh(refresh_token)
-        user_id = int(payload["sub"])
+        user_id = payload["sub"]
         jti = payload.get("jti")
         if not jti:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid refresh token")
@@ -243,7 +244,7 @@ class CustomAuthService(AuthService):
 
     def get_current_user(self, access_token: str) -> AuthUser:
         payload = _decode_access(access_token)
-        uid = int(payload["sub"])
+        uid = payload["sub"]
         data = self._user_by_id(uid)
         if not data:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
@@ -251,7 +252,7 @@ class CustomAuthService(AuthService):
 
     def change_password(self, access_token: str, current_password: str, new_password: str) -> None:
         payload = _decode_access(access_token)
-        uid = int(payload["sub"])
+        uid = payload["sub"]
         data = self._user_by_id(uid)
         if not data:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
@@ -267,7 +268,7 @@ class CustomAuthService(AuthService):
 
     def set_password(self, access_token: str, new_password: str) -> None:
         payload = _decode_access(access_token)
-        uid = int(payload["sub"])
+        uid = payload["sub"]
         data = self._user_by_id(uid)
         if not data:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
@@ -291,15 +292,14 @@ class CustomAuthService(AuthService):
         raw_token = secrets.token_hex(8)
         token_hash = _sha256(raw_token)
         ttl = RESET_TTL_MINUTES * 60
-        self._store.setex(f"pr:{token_hash}", ttl, str(uid))
+        self._store.setex(f"pr:{token_hash}", ttl, uid)
         send_password_reset_email(_norm(email), raw_token)
 
     def reset_password(self, token: str, new_password: str) -> None:
         token_hash = _sha256(token)
-        uid_str = self._store.get(f"pr:{token_hash}")
-        if not uid_str:
+        uid = self._store.get(f"pr:{token_hash}")
+        if not uid:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired reset token")
-        uid = int(uid_str)
         data = self._user_by_id(uid)
         if not data:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid reset token")

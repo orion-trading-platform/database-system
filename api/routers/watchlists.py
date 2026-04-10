@@ -9,7 +9,9 @@ from database.bigtable import (
     TABLE_USERS,
     TABLE_WATCHLISTS,
     create_row_key,
+    decode_float,
     decode_int,
+    decode_string,
     delete_row,
     prefix_scan,
     read_row,
@@ -26,7 +28,7 @@ router = APIRouter(prefix="/watchlists", tags=["Watchlists"])
     summary="Get user's watchlist",
     description="Retrieve all tickers in a user's watchlist.",
 )
-async def get_watchlist(u_id: int) -> WatchlistRead:
+async def get_watchlist(u_id: str) -> WatchlistRead:
     """Get a user's watchlist."""
     # Verify user exists
     if not read_row(TABLE_USERS, create_row_key("user", u_id)):
@@ -35,7 +37,7 @@ async def get_watchlist(u_id: int) -> WatchlistRead:
             detail="User not found",
         )
 
-    prefix = f"watchlist#{u_id:020d}#".encode()
+    prefix = create_row_key("watchlist", u_id) + b"#"
     rows = prefix_scan(TABLE_WATCHLISTS, prefix, limit=1000)
 
     items = []
@@ -43,7 +45,7 @@ async def get_watchlist(u_id: int) -> WatchlistRead:
         # row key: watchlist#{u_id:020d}#{ticker}
         parts = row_key.decode().split("#")
         ticker_symbol = parts[2] if len(parts) > 2 else ""
-        item_id = decode_int(data.get("id", b"\x00" * 8))
+        item_id = decode_string(data.get("id", b""))
         items.append(WatchlistItem(id=item_id, ticker=ticker_symbol))
 
     return WatchlistRead(u_id=u_id, items=items)
@@ -56,7 +58,7 @@ async def get_watchlist(u_id: int) -> WatchlistRead:
     summary="Add ticker to watchlist",
     description="Add a stock ticker to a user's watchlist.",
 )
-async def add_to_watchlist(u_id: int, data: WatchlistAdd) -> WatchlistItem:
+async def add_to_watchlist(u_id: str, data: WatchlistAdd) -> WatchlistItem:
     """Add a ticker to user's watchlist."""
     # Verify user exists
     if not read_row(TABLE_USERS, create_row_key("user", u_id)):
@@ -74,14 +76,14 @@ async def add_to_watchlist(u_id: int, data: WatchlistAdd) -> WatchlistItem:
         )
 
     # Check if already in watchlist
-    watchlist_key = f"watchlist#{u_id:020d}#{data.ticker}".encode()
+    watchlist_key = create_row_key("watchlist", u_id, data.ticker)
     if read_row(TABLE_WATCHLISTS, watchlist_key):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Ticker already in watchlist",
         )
 
-    item_id = int(time.time() * 1_000_000)
+    item_id = str(int(time.time() * 1_000_000))
     write_row(TABLE_WATCHLISTS, watchlist_key, {"id": item_id})
 
     return WatchlistItem(id=item_id, ticker=data.ticker)
@@ -93,9 +95,9 @@ async def add_to_watchlist(u_id: int, data: WatchlistAdd) -> WatchlistItem:
     summary="Remove ticker from watchlist",
     description="Remove a stock ticker from a user's watchlist.",
 )
-async def remove_from_watchlist(u_id: int, ticker: str) -> None:
+async def remove_from_watchlist(u_id: str, ticker: str) -> None:
     """Remove a ticker from user's watchlist."""
-    watchlist_key = f"watchlist#{u_id:020d}#{ticker}".encode()
+    watchlist_key = create_row_key("watchlist", u_id, ticker)
     if not read_row(TABLE_WATCHLISTS, watchlist_key):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

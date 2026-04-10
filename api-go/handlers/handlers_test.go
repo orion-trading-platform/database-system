@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"trading-platform-api-go/database"
 	"trading-platform-api-go/models"
@@ -58,8 +59,8 @@ func TestRegister(t *testing.T) {
 	if user.Email != "test@example.com" {
 		t.Errorf("email = %q, want test@example.com", user.Email)
 	}
-	if user.UserID == 0 {
-		t.Error("user_id should not be 0")
+	if user.UserID == "" {
+		t.Error("user_id should not be empty")
 	}
 }
 
@@ -125,7 +126,7 @@ func TestGetMe_NotFound(t *testing.T) {
 	h := newTestAuthHandler(db)
 
 	req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
-	ctx := context.WithValue(req.Context(), userIDKey, int64(999999))
+	ctx := context.WithValue(req.Context(), userIDKey, "999999")
 	req = req.WithContext(ctx)
 	w := httptest.NewRecorder()
 	h.GetMe(w, req)
@@ -135,21 +136,21 @@ func TestGetMe_NotFound(t *testing.T) {
 	}
 }
 
-func seedAccount(t *testing.T, db *database.DB, accountID int64, balance float64, version int64) {
+func seedAccount(t *testing.T, db *database.DB, accountID string, balance float64, version int64) {
 	t.Helper()
 	key := database.CreateRowKey("account", accountID)
 	db.WriteRow(context.Background(), database.TableAccounts, key, map[string]interface{}{
 		"balance":  balance,
 		"currency": "USD",
 		"version":  version,
-		"user_id":  int64(1),
+		"user_id":  "1",
 	})
 }
 
 func TestGetBalance(t *testing.T) {
 	db := newTestDB(t)
 	h := &AccountsHandler{Rows: db}
-	seedAccount(t, db, 1001, 5000.0, 1)
+	seedAccount(t, db, "1001", 5000.0, 1)
 
 	req := httptest.NewRequest(http.MethodGet, "/accounts/1001/balance", nil)
 	req.SetPathValue("account_id", "1001")
@@ -187,7 +188,7 @@ func TestGetBalance_NotFound(t *testing.T) {
 func TestUpdateBalance(t *testing.T) {
 	db := newTestDB(t)
 	h := &AccountsHandler{Rows: db}
-	seedAccount(t, db, 2001, 1000.0, 1)
+	seedAccount(t, db, "2001", 1000.0, 1)
 
 	body := `{"amount":500.0,"version":1}`
 	req := httptest.NewRequest(http.MethodPatch, "/accounts/2001/balance", bytes.NewBufferString(body))
@@ -213,7 +214,7 @@ func TestUpdateBalance(t *testing.T) {
 func TestUpdateBalance_VersionConflict(t *testing.T) {
 	db := newTestDB(t)
 	h := &AccountsHandler{Rows: db}
-	seedAccount(t, db, 3001, 1000.0, 5)
+	seedAccount(t, db, "3001", 1000.0, 5)
 
 	body := `{"amount":100.0,"version":3}`
 	req := httptest.NewRequest(http.MethodPatch, "/accounts/3001/balance", bytes.NewBufferString(body))
@@ -230,7 +231,7 @@ func TestUpdateBalance_VersionConflict(t *testing.T) {
 func TestUpdateBalance_InsufficientFunds(t *testing.T) {
 	db := newTestDB(t)
 	h := &AccountsHandler{Rows: db}
-	seedAccount(t, db, 4001, 100.0, 1)
+	seedAccount(t, db, "4001", 100.0, 1)
 
 	body := `{"amount":-500.0,"version":1}`
 	req := httptest.NewRequest(http.MethodPatch, "/accounts/4001/balance", bytes.NewBufferString(body))
@@ -938,26 +939,26 @@ func TestUpdateSnapshot_TickerNotFound(t *testing.T) {
 	}
 }
 
-func seedUserForWatchlist(t *testing.T, db *database.DB, userID int64) {
+func seedUserForWatchlist(t *testing.T, db *database.DB, userID string) {
 	t.Helper()
 	key := database.CreateRowKey("user", userID)
 	db.WriteRow(context.Background(), database.TableUsers, key, map[string]interface{}{
 		"email":      "wl@test.com",
-		"created_at": userID,
+		"created_at": time.Now().UnixMicro(),
 	})
 }
 
 func TestWatchlist_AddAndGet(t *testing.T) {
 	db := newTestDB(t)
 	h := &WatchlistsHandler{Rows: db}
-	userID := int64(100001)
+	userID := "100001"
 	seedUserForWatchlist(t, db, userID)
 	seedTicker(t, db, "AAPL", "Apple", "Tech", true)
 
 	// Add to watchlist
 	body := `{"ticker":"AAPL"}`
-	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%d", userID), bytes.NewBufferString(body))
-	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%s", userID), bytes.NewBufferString(body))
+	req.SetPathValue("u_id", userID)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.AddToWatchlist(w, req)
@@ -967,8 +968,8 @@ func TestWatchlist_AddAndGet(t *testing.T) {
 	}
 
 	// Get watchlist
-	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/watchlists/%d", userID), nil)
-	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/watchlists/%s", userID), nil)
+	req.SetPathValue("u_id", userID)
 	w = httptest.NewRecorder()
 	h.GetWatchlist(w, req)
 
@@ -985,14 +986,14 @@ func TestWatchlist_AddAndGet(t *testing.T) {
 func TestWatchlist_DuplicateAdd(t *testing.T) {
 	db := newTestDB(t)
 	h := &WatchlistsHandler{Rows: db}
-	userID := int64(100002)
+	userID := "100002"
 	seedUserForWatchlist(t, db, userID)
 	seedTicker(t, db, "GOOG", "Alphabet", "Tech", true)
 
 	body := `{"ticker":"GOOG"}`
 	for i := 0; i < 2; i++ {
-		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%d", userID), bytes.NewBufferString(body))
-		req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%s", userID), bytes.NewBufferString(body))
+		req.SetPathValue("u_id", userID)
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
 		h.AddToWatchlist(w, req)
@@ -1005,21 +1006,21 @@ func TestWatchlist_DuplicateAdd(t *testing.T) {
 func TestWatchlist_Remove(t *testing.T) {
 	db := newTestDB(t)
 	h := &WatchlistsHandler{Rows: db}
-	userID := int64(100003)
+	userID := "100003"
 	seedUserForWatchlist(t, db, userID)
 	seedTicker(t, db, "MSFT", "Microsoft", "Tech", true)
 
 	// Add
 	body := `{"ticker":"MSFT"}`
-	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%d", userID), bytes.NewBufferString(body))
-	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%s", userID), bytes.NewBufferString(body))
+	req.SetPathValue("u_id", userID)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.AddToWatchlist(w, req)
 
 	// Remove
-	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/watchlists/%d/MSFT", userID), nil)
-	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/watchlists/%s/MSFT", userID), nil)
+	req.SetPathValue("u_id", userID)
 	req.SetPathValue("ticker", "MSFT")
 	w = httptest.NewRecorder()
 	h.RemoveFromWatchlist(w, req)
@@ -1029,8 +1030,8 @@ func TestWatchlist_Remove(t *testing.T) {
 	}
 
 	// Verify empty
-	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/watchlists/%d", userID), nil)
-	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/watchlists/%s", userID), nil)
+	req.SetPathValue("u_id", userID)
 	w = httptest.NewRecorder()
 	h.GetWatchlist(w, req)
 
@@ -1044,11 +1045,11 @@ func TestWatchlist_Remove(t *testing.T) {
 func TestWatchlist_RemoveNotFound(t *testing.T) {
 	db := newTestDB(t)
 	h := &WatchlistsHandler{Rows: db}
-	userID := int64(100004)
+	userID := "100004"
 	seedUserForWatchlist(t, db, userID)
 
-	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/watchlists/%d/FAKE", userID), nil)
-	req.SetPathValue("u_id", fmt.Sprintf("%d", userID))
+	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/watchlists/%s/FAKE", userID), nil)
+	req.SetPathValue("u_id", userID)
 	req.SetPathValue("ticker", "FAKE")
 	w := httptest.NewRecorder()
 	h.RemoveFromWatchlist(w, req)

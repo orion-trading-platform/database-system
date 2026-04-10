@@ -3,7 +3,6 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
 
 	"trading-platform-api-go/database"
 	"trading-platform-api-go/models"
@@ -16,9 +15,8 @@ type AccountsHandler struct {
 
 // GetBalance handles GET /accounts/{account_id}/balance
 func (h *AccountsHandler) GetBalance(w http.ResponseWriter, r *http.Request) {
-	accIDStr := r.PathValue("account_id")
-	accID, err := strconv.ParseInt(accIDStr, 10, 64)
-	if err != nil {
+	accID := r.PathValue("account_id")
+	if accID == "" {
 		writeError(w, http.StatusBadRequest, "Invalid account ID")
 		return
 	}
@@ -42,11 +40,11 @@ func (h *AccountsHandler) GetBalance(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+
 // UpdateBalance handles PATCH /accounts/{account_id}/balance
 func (h *AccountsHandler) UpdateBalance(w http.ResponseWriter, r *http.Request) {
-	accIDStr := r.PathValue("account_id")
-	accID, err := strconv.ParseInt(accIDStr, 10, 64)
-	if err != nil {
+	accID := r.PathValue("account_id")
+	if accID == "" {
 		writeError(w, http.StatusBadRequest, "Invalid account ID")
 		return
 	}
@@ -83,7 +81,7 @@ func (h *AccountsHandler) UpdateBalance(w http.ResponseWriter, r *http.Request) 
 
 	newVersion := currentVersion + 1
 	currency := database.DecodeString(data["currency"])
-	userID := database.DecodeInt(data["user_id"])
+	userID := database.DecodeString(data["user_id"])
 
 	err = h.Rows.WriteRow(r.Context(), database.TableAccounts, accountKey, map[string]interface{}{
 		"balance":  newBalance,

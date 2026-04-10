@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from database.bigtable import (
     TABLE_LEDGER,
+    create_row_key,
     decode_float,
     decode_string,
     parse_row_key,
@@ -45,25 +46,22 @@ MAX_ACTIVITY_SCAN_ROWS = 50_000
 
 
 def salt_prefix(account_id: str) -> str:
-    return hashlib.sha256(account_id.encode("utf-8")).hexdigest()[:4]
+    # Ensure account_id is padded to 20 digits if numeric to match create_row_key logic
+    fmt_id = f"{int(account_id):020d}" if account_id.isdigit() else account_id
+    return hashlib.sha256(fmt_id.encode("utf-8")).hexdigest()[:4]
 
 
 def summary_key(account_id: str, start_date: str, end_date: str) -> bytes:
-    return f"S#{salt_prefix(account_id)}#{account_id}#{start_date}#{end_date}".encode(
-        "utf-8"
-    )
+    # Use create_row_key for consistent padding of account_id
+    return create_row_key("S", salt_prefix(account_id), account_id, start_date, end_date)
 
 
 def activity_prefix(account_id: str) -> bytes:
-    return f"L#{salt_prefix(account_id)}#{account_id}#".encode("utf-8")
+    return create_row_key("L", salt_prefix(account_id), account_id) + b"#"
 
 
 def activity_row_key(account_id: str, rev_ts: int, activity_id: str) -> bytes:
-    return (
-        f"L#{salt_prefix(account_id)}#{account_id}#{rev_ts:020d}#{activity_id}".encode(
-            "utf-8"
-        )
-    )
+    return create_row_key("L", salt_prefix(account_id), account_id, rev_ts, activity_id)
 
 
 def index_key(activity_id: str) -> bytes:

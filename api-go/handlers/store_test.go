@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"testing"
 
 	"trading-platform-api-go/database"
@@ -75,7 +74,7 @@ func (s *stubRows) PrefixScan(_ context.Context, _, _ string, _ int) ([]database
 }
 
 func TestAccountsHandler_GetBalance_StructuralTypingFake(t *testing.T) {
-	accID := int64(42)
+	accID := "42"
 	accKey := database.CreateRowKey("account", accID)
 	st := &stubRows{
 		reads: map[string]map[string][]byte{
@@ -83,13 +82,13 @@ func TestAccountsHandler_GetBalance_StructuralTypingFake(t *testing.T) {
 				"balance":  database.EncodeFloat(99.5),
 				"currency": database.EncodeString("USD"),
 				"version":  database.EncodeInt(3),
-				"user_id":  database.EncodeInt(1),
+				"user_id":  database.EncodeString("1"),
 			},
 		},
 	}
 	h := &AccountsHandler{Rows: st}
-	req := httptest.NewRequest(http.MethodGet, "/accounts/"+strconv.FormatInt(accID, 10)+"/balance", nil)
-	req.SetPathValue("account_id", strconv.FormatInt(accID, 10))
+	req := httptest.NewRequest(http.MethodGet, "/accounts/"+accID+"/balance", nil)
+	req.SetPathValue("account_id", accID)
 	w := httptest.NewRecorder()
 	h.GetBalance(w, req)
 	if w.Code != http.StatusOK {
@@ -105,7 +104,7 @@ func TestAccountsHandler_GetBalance_StructuralTypingFake(t *testing.T) {
 }
 
 func TestAuthHandler_GetMe_StructuralTypingFake(t *testing.T) {
-	uid := int64(7)
+	uid := "7"
 	userKey := database.CreateRowKey("user", uid)
 	created := int64(1_700_000_000_000_001)
 	st := &stubRows{

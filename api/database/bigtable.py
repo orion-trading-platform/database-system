@@ -168,13 +168,17 @@ def reverse_timestamp(ts: int | None = None) -> int:
 def create_row_key(*parts: str | int) -> bytes:
     """
     Create a row key from parts separated by #.
-    Integers are padded for proper lexicographic ordering.
+    Numeric values (integers or numeric strings) are padded to 20 digits 
+    for proper lexicographic ordering.
     """
     key_parts = []
     for part in parts:
         if isinstance(part, int):
             # Pad integers to 20 digits for proper ordering
             key_parts.append(f"{part:020d}")
+        elif isinstance(part, str) and part.isdigit():
+            # Pad numeric strings to 20 digits for consistency
+            key_parts.append(f"{int(part):020d}")
         else:
             key_parts.append(str(part))
     row_key = "#".join(key_parts).encode("utf-8")

@@ -155,14 +155,14 @@ def reset_password(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-def _get_accounts_for_user(user_id: int) -> list[BalanceRead]:
+def _get_accounts_for_user(user_id: str) -> list[BalanceRead]:
     """Scan Bigtable accounts and return all accounts belonging to the given user."""
     rows = prefix_scan(TABLE_ACCOUNTS, b"account#")
     accounts = []
     for row_key, data in rows:
-        if decode_int(data.get("user_id", b"\x00" * 8)) == user_id:
+        if decode_string(data.get("user_id", b"")) == user_id:
             parts = parse_row_key(row_key)
-            account_id = int(parts[1])
+            account_id = parts[1]
             accounts.append(BalanceRead(
                 account_id=account_id,
                 balance=decode_float(data.get("balance", b"\x00" * 8)),

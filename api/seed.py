@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from faker import Faker
 
 from database import bigtable as bt
-from ledger_shared import salt_prefix, write_transaction_ledger_row
+from ledger_shared import activity_row_key, salt_prefix, summary_key, write_transaction_ledger_row
 from orderdomain import OrderSide, OrderStatus, OrderType, order_row_payload
 
 fake = Faker()
@@ -66,7 +66,7 @@ def hash_password(password: str) -> str:
 
 
 def seed_ledger(
-    account_ids: list[int],
+    account_ids: list[str],
     active_symbols: list[str],
     ref_time: datetime,
 ):
@@ -95,8 +95,7 @@ def seed_ledger(
     summary_count = 0
 
     for account_id in account_ids:
-        acc_str = str(account_id)
-        salt = salt_prefix(acc_str)
+        salt = salt_prefix(account_id)
 
         # One activity per day for the last 7 days (matches rolling week summary)
         for i in range(7):
@@ -105,7 +104,7 @@ def seed_ledger(
             rev_ts = bt.MAX_TIMESTAMP - ts_us
             activity_id = f"act_{account_id}_{i}"
 
-            row_key = f"L#{salt}#{acc_str}#{rev_ts:020d}#{activity_id}".encode("utf-8")
+            row_key = activity_row_key(account_id, rev_ts, activity_id)
             symbol = random.choice(active_symbols)
             qty = float(random.randint(1, 50))
             price = round(random.uniform(50, 500), 2)
@@ -146,10 +145,8 @@ def seed_ledger(
             (month_start, month_end),
             (week_start, week_end),
         ):
-            summary_key = f"S#{salt}#{acc_str}#{start_date}#{end_date}".encode(
-                "utf-8"
-            )
-            bt.write_row(bt.TABLE_LEDGER, summary_key, dict(metrics))
+            summary_key_val = summary_key(account_id, start_date, end_date)
+            bt.write_row(bt.TABLE_LEDGER, summary_key_val, dict(metrics))
             summary_count += 1
 
     print(f"  Created {activity_count} ledger activities and index entries")
@@ -176,7 +173,7 @@ def seed_bigtable(
     for i in range(num_users):
         email = fake.unique.email()
         # Deterministic user_id based on fixed reference and index
-        user_id = 1000000000 + i
+        user_id = str(1000000000 + i)
 
         user_key = bt.create_row_key("user", user_id)
         bt.write_row(
@@ -197,7 +194,7 @@ def seed_bigtable(
     account_ids = []
     for i, user_id in enumerate(user_ids):
         # Deterministic account_id
-        account_id = 2000000000 + i
+        account_id = str(2000000000 + i)
         account_key = bt.create_row_key("account", account_id)
         bt.write_row(
             bt.TABLE_ACCOUNTS,
@@ -241,9 +238,9 @@ def seed_bigtable(
         num_watched = random.randint(1, min(5, len(ticker_symbols)))
         watched = random.sample(ticker_symbols, num_watched)
         for symbol, _ in watched:
-            wl_key = f"watchlist#{user_id:020d}#{symbol}".encode()
+            wl_key = bt.create_row_key("watchlist", user_id, symbol)
             # Deterministic item_id
-            item_id = 3000000000 + watchlist_count
+            item_id = str(3000000000 + watchlist_count)
             bt.write_row(bt.TABLE_WATCHLISTS, wl_key, {"id": item_id})
             watchlist_count += 1
     print(f"  Created {watchlist_count} watchlist entries")
@@ -294,7 +291,7 @@ def seed_bigtable(
     for i in range(20):
         ui = i % len(user_ids) if user_ids else 0
         uid = user_ids[ui]
-        accid = str(account_ids[ui])
+        accid = account_ids[ui]
         symbol = random.choice(active_symbols) if active_symbols else "AAPL"
         order_ts = ref_ts_us - (i * 1000 * 1000)
         ot = OrderType.LIMIT if i % 2 == 0 else OrderType.MARKET
@@ -319,7 +316,7 @@ def seed_bigtable(
 
     sym_pf = active_symbols[0] if active_symbols else "AAPL"
     ts_pf = ref_ts_us - (25 * 1000 * 1000)
-    acc0 = str(account_ids[0])
+    acc0 = account_ids[0]
     uid0 = user_ids[0]
     qty_pf = 50.0
     row_pf = bt.create_row_key(sym_pf, OrderStatus.PARTIALLY_FILLED, ts_pf)
@@ -366,7 +363,7 @@ def seed_bigtable(
         num_holdings = random.randint(2, 6)
         held = random.sample(active_symbols, min(num_holdings, len(active_symbols)))
         for symbol in held:
-            row_key = bt.create_row_key(str(account_id), symbol)
+            row_key = bt.create_row_key(account_id, symbol)
             bt.write_row(
                 bt.TABLE_HOLDINGS,
                 row_key,
@@ -391,7 +388,7 @@ def seed_bigtable(
             elif tx_type == "WITHDRAWAL":
                 amount = -abs(amount)
             write_transaction_ledger_row(
-                str(account_id),
+                account_id,
                 tx_ts,
                 tx_type,
                 amount,

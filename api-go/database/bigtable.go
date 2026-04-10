@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,12 +88,35 @@ func CreateRowKey(parts ...interface{}) string {
 			strs[i] = fmt.Sprintf("%020d", v)
 		case int64:
 			strs[i] = fmt.Sprintf("%020d", v)
+		case string:
+			if isNumeric(v) {
+				if iv, err := strconv.ParseInt(v, 10, 64); err == nil {
+					strs[i] = fmt.Sprintf("%020d", iv)
+				} else {
+					strs[i] = v
+				}
+			} else {
+				strs[i] = v
+			}
 		default:
 			strs[i] = fmt.Sprintf("%v", v)
 		}
 	}
 	return strings.Join(strs, "#")
 }
+
+func isNumeric(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 
 // ParseRowKey splits a row key into its component parts.
 func ParseRowKey(rowKey string) []string {

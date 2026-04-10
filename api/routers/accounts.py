@@ -18,7 +18,7 @@ from models.schemas import BalanceRead, BalanceUpdate
 router = APIRouter(prefix="/accounts", tags=["Accounts"])
 
 
-def _data_to_balance(account_id: int, data: dict) -> BalanceRead:
+def _data_to_balance(account_id: str, data: dict) -> BalanceRead:
     return BalanceRead(
         account_id=account_id,
         balance=Decimal(str(decode_float(data.get("balance", b"\x00" * 8)))),
@@ -33,7 +33,7 @@ def _data_to_balance(account_id: int, data: dict) -> BalanceRead:
     summary="Get account balance",
     description="Retrieve the current balance for a trading account.",
 )
-async def get_balance(account_id: int) -> BalanceRead:
+async def get_balance(account_id: str) -> BalanceRead:
     """Get account balance."""
     account_key = create_row_key("account", account_id)
     data = read_row(TABLE_ACCOUNTS, account_key)
@@ -56,7 +56,7 @@ async def get_balance(account_id: int) -> BalanceRead:
         "Provide the current version to prevent concurrent modification conflicts."
     ),
 )
-async def update_balance(account_id: int, update: BalanceUpdate) -> BalanceRead:
+async def update_balance(account_id: str, update: BalanceUpdate) -> BalanceRead:
     """Update account balance with optimistic locking."""
     account_key = create_row_key("account", account_id)
     data = read_row(TABLE_ACCOUNTS, account_key)
@@ -93,7 +93,7 @@ async def update_balance(account_id: int, update: BalanceUpdate) -> BalanceRead:
             "balance": new_balance,
             "currency": currency,
             "version": new_version,
-            "user_id": decode_int(data.get("user_id", b"\x00" * 8)),
+            "user_id": decode_string(data.get("user_id", b"")),
         },
     )
 

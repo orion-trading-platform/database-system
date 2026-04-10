@@ -13,7 +13,7 @@ class TestAccountEndpoints:
     @pytest.fixture
     def user_with_account(self):
         """Create a user with an account in Bigtable."""
-        user_id = int(time.time() * 1_000_000)
+        user_id = str(int(time.time() * 1_000_000))
         user_key = bt.create_row_key("user", user_id)
         bt.write_row(
             bt.TABLE_USERS,
@@ -21,13 +21,13 @@ class TestAccountEndpoints:
             {
                 "email": "trader@example.com",
                 "password_hash": "hashed_password",
-                "created_at": user_id,
+                "created_at": int(user_id),
             },
         )
         email_key = b"user_email#trader@example.com"
         bt.write_row(bt.TABLE_USERS, email_key, {"user_id": user_id})
 
-        account_id = int(time.time() * 1_000_000) + 1
+        account_id = str(int(time.time() * 1_000_000) + 1)
         account_key = bt.create_row_key("account", account_id)
         bt.write_row(
             bt.TABLE_ACCOUNTS,

@@ -16,7 +16,7 @@ class UserCreate(BaseModel):
 class UserRead(BaseModel):
     """Schema for reading user data."""
 
-    user_id: int
+    user_id: str
     email: str
     created_at: datetime
     has_password: bool = True
@@ -83,7 +83,7 @@ class BalanceUpdate(BaseModel):
 class BalanceRead(BaseModel):
     """Schema for reading account balance."""
 
-    account_id: int
+    account_id: str
     balance: Decimal
     currency: str
     version: int
@@ -118,7 +118,7 @@ class WatchlistAdd(BaseModel):
 class WatchlistItem(BaseModel):
     """Schema for a watchlist item."""
 
-    id: int
+    id: str
     ticker: str
 
     model_config = {"from_attributes": True}
@@ -127,7 +127,7 @@ class WatchlistItem(BaseModel):
 class WatchlistRead(BaseModel):
     """Schema for reading a user's watchlist."""
 
-    u_id: int
+    u_id: str
     items: list[WatchlistItem]
 
 

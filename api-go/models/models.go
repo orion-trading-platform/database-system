@@ -38,7 +38,7 @@ type GoogleLoginRequest struct {
 
 // Auth response types
 type UserRead struct {
-	UserID             int64  `json:"user_id"`
+	UserID             string `json:"user_id"`
 	Email              string `json:"email"`
 	CreatedAt          string `json:"created_at"`
 	HasPassword        bool   `json:"has_password"`
@@ -66,7 +66,7 @@ type BalanceUpdate struct {
 }
 
 type BalanceRead struct {
-	AccountID int64   `json:"account_id"`
+	AccountID string  `json:"account_id"`
 	Balance   float64 `json:"balance"`
 	Currency  string  `json:"currency"`
 	Version   int64   `json:"version"`
@@ -89,12 +89,12 @@ type WatchlistAdd struct {
 }
 
 type WatchlistItem struct {
-	ID     int64  `json:"id"`
+	ID     string `json:"id"`
 	Ticker string `json:"ticker"`
 }
 
 type WatchlistRead struct {
-	UID   int64           `json:"u_id"`
+	UID   string          `json:"u_id"`
 	Items []WatchlistItem `json:"items"`
 }
 

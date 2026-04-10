@@ -19,9 +19,8 @@ type WatchlistsHandler struct {
 
 // GetWatchlist handles GET /watchlists/{u_id}
 func (h *WatchlistsHandler) GetWatchlist(w http.ResponseWriter, r *http.Request) {
-	uidStr := r.PathValue("u_id")
-	uid, err := strconv.ParseInt(uidStr, 10, 64)
-	if err != nil {
+	uid := r.PathValue("u_id")
+	if uid == "" {
 		writeError(w, http.StatusBadRequest, "Invalid user ID")
 		return
 	}
@@ -38,7 +37,7 @@ func (h *WatchlistsHandler) GetWatchlist(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	prefix := fmt.Sprintf("watchlist#%020d#", uid)
+	prefix := database.CreateRowKey("watchlist", uid) + "#"
 	rows, err := h.Rows.PrefixScan(r.Context(), database.TableWatchlists, prefix, 1000)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -52,7 +51,7 @@ func (h *WatchlistsHandler) GetWatchlist(w http.ResponseWriter, r *http.Request)
 		if len(parts) > 2 {
 			ticker = parts[2]
 		}
-		itemID := database.DecodeInt(row.Data["id"])
+		itemID := database.DecodeString(row.Data["id"])
 		items = append(items, models.WatchlistItem{
 			ID:     itemID,
 			Ticker: ticker,
@@ -67,9 +66,8 @@ func (h *WatchlistsHandler) GetWatchlist(w http.ResponseWriter, r *http.Request)
 
 // AddToWatchlist handles POST /watchlists/{u_id}
 func (h *WatchlistsHandler) AddToWatchlist(w http.ResponseWriter, r *http.Request) {
-	uidStr := r.PathValue("u_id")
-	uid, err := strconv.ParseInt(uidStr, 10, 64)
-	if err != nil {
+	uid := r.PathValue("u_id")
+	if uid == "" {
 		writeError(w, http.StatusBadRequest, "Invalid user ID")
 		return
 	}
@@ -105,7 +103,7 @@ func (h *WatchlistsHandler) AddToWatchlist(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Check if already in watchlist
-	wlKey := fmt.Sprintf("watchlist#%020d#%s", uid, req.Ticker)
+	wlKey := database.CreateRowKey("watchlist", uid, req.Ticker)
 	existing, err := h.Rows.ReadRow(r.Context(), database.TableWatchlists, wlKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -116,7 +114,7 @@ func (h *WatchlistsHandler) AddToWatchlist(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	itemID := time.Now().UnixMicro()
+	itemID := strconv.FormatInt(time.Now().UnixMicro(), 10)
 	err = h.Rows.WriteRow(r.Context(), database.TableWatchlists, wlKey, map[string]interface{}{
 		"id": itemID,
 	})
@@ -133,15 +131,14 @@ func (h *WatchlistsHandler) AddToWatchlist(w http.ResponseWriter, r *http.Reques
 
 // RemoveFromWatchlist handles DELETE /watchlists/{u_id}/{ticker}
 func (h *WatchlistsHandler) RemoveFromWatchlist(w http.ResponseWriter, r *http.Request) {
-	uidStr := r.PathValue("u_id")
-	uid, err := strconv.ParseInt(uidStr, 10, 64)
-	if err != nil {
+	uid := r.PathValue("u_id")
+	if uid == "" {
 		writeError(w, http.StatusBadRequest, "Invalid user ID")
 		return
 	}
 	ticker := r.PathValue("ticker")
 
-	wlKey := fmt.Sprintf("watchlist#%020d#%s", uid, ticker)
+	wlKey := database.CreateRowKey("watchlist", uid, ticker)
 	existing, err := h.Rows.ReadRow(r.Context(), database.TableWatchlists, wlKey)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

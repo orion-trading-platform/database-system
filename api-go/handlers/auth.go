@@ -68,8 +68,8 @@ type ctxKey int
 const userIDKey ctxKey = iota
 
 // UserIDFromCtx retrieves the authenticated user ID set by RequireAuth.
-func UserIDFromCtx(ctx context.Context) (int64, bool) {
-	v, ok := ctx.Value(userIDKey).(int64)
+func UserIDFromCtx(ctx context.Context) (string, bool) {
+	v, ok := ctx.Value(userIDKey).(string)
 	return v, ok
 }
 
@@ -137,11 +137,11 @@ type authClaims struct {
 	Type string `json:"type"`
 }
 
-func (h *AuthHandler) mintAccessToken(userID int64) (string, error) {
+func (h *AuthHandler) mintAccessToken(userID string) (string, error) {
 	jti := randomHex(16)
 	claims := authClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   strconv.FormatInt(userID, 10),
+			Subject:   userID,
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(h.AccessExpiry)),
 			ID:        jti,
@@ -152,11 +152,11 @@ func (h *AuthHandler) mintAccessToken(userID int64) (string, error) {
 	return token.SignedString(h.AccessSecret)
 }
 
-func (h *AuthHandler) mintRefreshToken(ctx context.Context, userID int64) (string, error) {
+func (h *AuthHandler) mintRefreshToken(ctx context.Context, userID string) (string, error) {
 	jti := randomHex(16)
 	claims := authClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   strconv.FormatInt(userID, 10),
+			Subject:   userID,
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(h.RefreshExpiry)),
 			ID:        jti,
@@ -225,54 +225,55 @@ func randomHex(n int) string {
 
 // --- Bigtable helpers ---
 
-func (h *AuthHandler) lookupUserByEmail(ctx context.Context, email string) (int64, map[string][]byte, error) {
+func (h *AuthHandler) lookupUserByEmail(ctx context.Context, email string) (string, map[string][]byte, error) {
 	emailKey := fmt.Sprintf("user_email#%s", email)
 	indexData, err := h.Rows.ReadRow(ctx, database.TableUsers, emailKey)
 	if err != nil {
-		return 0, nil, err
+		return "", nil, err
 	}
 	if indexData == nil {
-		return 0, nil, nil
+		return "", nil, nil
 	}
-	uid := database.DecodeInt(indexData["user_id"])
+	uid := database.DecodeString(indexData["user_id"])
 
 	userKey := database.CreateRowKey("user", uid)
 	userData, err := h.Rows.ReadRow(ctx, database.TableUsers, userKey)
 	if err != nil {
-		return 0, nil, err
+		return "", nil, err
 	}
 	return uid, userData, nil
 }
 
-func (h *AuthHandler) createUser(ctx context.Context, email, passwordHash string) (int64, error) {
+
+func (h *AuthHandler) createUser(ctx context.Context, email, passwordHash string) (string, error) {
 	// Check uniqueness
 	emailKey := fmt.Sprintf("user_email#%s", email)
 	existing, err := h.Rows.ReadRow(ctx, database.TableUsers, emailKey)
 	if err != nil {
-		return 0, err
+		return "", err
 	}
 	if existing != nil {
-		return 0, fmt.Errorf("email already registered")
+		return "", fmt.Errorf("email already registered")
 	}
 
-	userID := time.Now().UnixMicro()
+	userID := strconv.FormatInt(time.Now().UnixMicro(), 10)
 	userKey := database.CreateRowKey("user", userID)
 	if err := h.Rows.WriteRow(ctx, database.TableUsers, userKey, map[string]interface{}{
 		"email":         email,
 		"password_hash": passwordHash,
-		"created_at":    userID,
+		"created_at":    time.Now().UnixMicro(),
 	}); err != nil {
-		return 0, err
+		return "", err
 	}
 	if err := h.Rows.WriteRow(ctx, database.TableUsers, emailKey, map[string]interface{}{
 		"user_id": userID,
 	}); err != nil {
-		return 0, err
+		return "", err
 	}
 	return userID, nil
 }
 
-func userReadFromData(uid int64, data map[string][]byte) models.UserRead {
+func userReadFromData(uid string, data map[string][]byte) models.UserRead {
 	createdAt := database.DecodeInt(data["created_at"])
 	passwordHash := database.DecodeString(data["password_hash"])
 	return models.UserRead{
@@ -300,8 +301,8 @@ func (h *AuthHandler) RequireAuth(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "Invalid or expired access token")
 			return
 		}
-		uid, err := strconv.ParseInt(claims.Subject, 10, 64)
-		if err != nil {
+		uid := claims.Subject
+		if uid == "" {
 			writeError(w, http.StatusUnauthorized, "Invalid token subject")
 			return
 		}
@@ -352,7 +353,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, models.UserRead{
 		UserID:    userID,
 		Email:     req.Email,
-		CreatedAt: time.UnixMicro(userID).UTC().Format(time.RFC3339),
+		CreatedAt: time.Now().UTC().Format(time.RFC3339),
 	})
 }
 
@@ -501,8 +502,8 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	// Revoke old token.
 	_ = h.Tokens.Delete(r.Context(), storeKey)
 
-	uid, err := strconv.ParseInt(claims.Subject, 10, 64)
-	if err != nil {
+	uid := claims.Subject
+	if uid == "" {
 		writeError(w, http.StatusUnauthorized, "Invalid token subject")
 		return
 	}
@@ -558,7 +559,7 @@ func (h *AuthHandler) GetMyAccounts(w http.ResponseWriter, r *http.Request) {
 
 	var accounts []models.BalanceRead
 	for _, row := range rows {
-		if database.DecodeInt(row.Data["user_id"]) != uid {
+		if database.DecodeString(row.Data["user_id"]) != uid {
 			continue
 		}
 		// Extract account_id from the row key "account#<padded_id>"
@@ -566,12 +567,8 @@ func (h *AuthHandler) GetMyAccounts(w http.ResponseWriter, r *http.Request) {
 		if len(parts) != 2 {
 			continue
 		}
-		accID, err := strconv.ParseInt(strings.TrimLeft(parts[1], "0"), 10, 64)
-		if err != nil {
-			continue
-		}
 		accounts = append(accounts, models.BalanceRead{
-			AccountID: accID,
+			AccountID: parts[1],
 			Balance:   database.DecodeFloat(row.Data["balance"]),
 			Currency:  database.DecodeString(row.Data["currency"]),
 			Version:   database.DecodeInt(row.Data["version"]),
@@ -582,6 +579,7 @@ func (h *AuthHandler) GetMyAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, accounts)
 }
+
 
 // ChangePassword handles POST /auth/change-password
 func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
@@ -711,7 +709,7 @@ func (h *AuthHandler) ForgotPassword(w http.ResponseWriter, r *http.Request) {
 	// Generate a secure random token.
 	rawToken := randomHex(8)
 	storeKey := fmt.Sprintf("pr:%s", sha256hex(rawToken))
-	_ = h.Tokens.Set(r.Context(), storeKey, strconv.FormatInt(uid, 10), h.ResetExpiry)
+	_ = h.Tokens.Set(r.Context(), storeKey, uid, h.ResetExpiry)
 
 	_ = sendPasswordResetEmail(h.ResendAPIKey, h.FromEmail, req.Email, rawToken, int(h.ResetExpiry.Minutes()))
 }
@@ -734,11 +732,7 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid or expired reset token")
 		return
 	}
-	uid, err := strconv.ParseInt(uidStr, 10, 64)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "Invalid stored user ID")
-		return
-	}
+	uid := uidStr
 
 	userKey := database.CreateRowKey("user", uid)
 	data, err := h.Rows.ReadRow(r.Context(), database.TableUsers, userKey)
@@ -774,7 +768,7 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 
 // --- Internal helpers ---
 
-func (h *AuthHandler) mintTokenPair(ctx context.Context, userID int64) (models.TokenPair, error) {
+func (h *AuthHandler) mintTokenPair(ctx context.Context, userID string) (models.TokenPair, error) {
 	access, err := h.mintAccessToken(userID)
 	if err != nil {
 		return models.TokenPair{}, err
