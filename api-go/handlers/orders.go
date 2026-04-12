@@ -164,3 +164,31 @@ func (h *OrdersHandler) PatchOrderStatus(w http.ResponseWriter, r *http.Request)
 	}
 	writeJSON(w, http.StatusOK, orders.ReadModel(newKey, readBack))
 }
+
+// GetOrder handles GET /orders/{ticker}/{timestamp}
+func (h *OrdersHandler) GetOrder(w http.ResponseWriter, r *http.Request) {
+	ticker := r.PathValue("ticker")
+	tsStr := r.PathValue("timestamp")
+	if ticker == "" || tsStr == "" {
+		writeError(w, http.StatusBadRequest, "ticker and timestamp are required")
+		return
+	}
+
+	ts, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil || ts <= 0 {
+		writeError(w, http.StatusBadRequest, "timestamp must be a positive integer")
+		return
+	}
+
+	rowKey, data, err := h.Repo.ResolvePendingOrPartial(r.Context(), ticker, ts)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if data == nil {
+		writeError(w, http.StatusNotFound, "Order not found")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, orders.ReadModel(rowKey, data))
+}

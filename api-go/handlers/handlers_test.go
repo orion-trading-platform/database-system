@@ -33,7 +33,7 @@ func newTestAuthHandler(db *database.DB) *AuthHandler {
 		Tokens:        newInMemoryTokenStore(),
 		AccessSecret:  []byte("test-access-secret"),
 		RefreshSecret: []byte("test-refresh-secret"),
-		AccessExpiry:  15 * 60 * 1e9,  // 15 min as Duration
+		AccessExpiry:  15 * 60 * 1e9, // 15 min as Duration
 		RefreshExpiry: 30 * 24 * 60 * 60 * 1e9,
 		ResetExpiry:   30 * 60 * 1e9,
 	}
@@ -444,6 +444,72 @@ func TestGetActiveOrders(t *testing.T) {
 		if o.AccountID == "" || o.OrderType == "" {
 			t.Errorf("missing account_id or order_type on %+v", o)
 		}
+	}
+}
+
+func TestGetOrder_Found(t *testing.T) {
+	db := newTestDB(t)
+	h := &OrdersHandler{Repo: orders.NewRepository(db)}
+
+	body := orderCreateJSON("AAPL", "u1", "acc1", 10.0, 150.0)
+	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateOrder(w, req)
+
+	var created models.OrderRead
+	json.NewDecoder(w.Body).Decode(&created)
+
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/orders/AAPL/%d", created.Timestamp), nil)
+	req.SetPathValue("ticker", "AAPL")
+	req.SetPathValue("timestamp", fmt.Sprintf("%d", created.Timestamp))
+	w = httptest.NewRecorder()
+	h.GetOrder(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var got models.OrderRead
+	json.NewDecoder(w.Body).Decode(&got)
+	if got.Ticker != "AAPL" {
+		t.Errorf("ticker = %q, want AAPL", got.Ticker)
+	}
+	if got.Timestamp != created.Timestamp {
+		t.Errorf("timestamp = %d, want %d", got.Timestamp, created.Timestamp)
+	}
+	if got.Status != "PENDING" {
+		t.Errorf("status = %q, want PENDING", got.Status)
+	}
+}
+
+func TestGetOrder_NotFound(t *testing.T) {
+	db := newTestDB(t)
+	h := &OrdersHandler{Repo: orders.NewRepository(db)}
+
+	req := httptest.NewRequest(http.MethodGet, "/orders/ZZZ/1700000000000000", nil)
+	req.SetPathValue("ticker", "ZZZ")
+	req.SetPathValue("timestamp", "1700000000000000")
+	w := httptest.NewRecorder()
+	h.GetOrder(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d", w.Code)
+	}
+}
+
+func TestGetOrder_BadTimestamp(t *testing.T) {
+	db := newTestDB(t)
+	h := &OrdersHandler{Repo: orders.NewRepository(db)}
+
+	req := httptest.NewRequest(http.MethodGet, "/orders/AAPL/notanumber", nil)
+	req.SetPathValue("ticker", "AAPL")
+	req.SetPathValue("timestamp", "notanumber")
+	w := httptest.NewRecorder()
+	h.GetOrder(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d", w.Code)
 	}
 }
 
