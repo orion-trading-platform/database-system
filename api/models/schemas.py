@@ -71,6 +71,12 @@ class ResetPasswordRequest(BaseModel):
     new_password: str = Field(min_length=8)
 
 
+class DepositRequest(BaseModel):
+    """Schema for depositing funds into an account."""
+
+    amount: Decimal = Field(..., gt=0, description="Amount to deposit (must be positive)")
+
+
 class BalanceUpdate(BaseModel):
     """Schema for updating account balance."""
 

@@ -53,6 +53,9 @@ async def get_transactions(
         100, ge=1, le=1000, description="Maximum number of transactions"
     ),
 ) -> TransactionList:
+    # Normalize to match how create_row_key stores numeric IDs (zero-padded to 20 digits)
+    normalized_id = f"{int(account_id):020d}" if account_id.isdigit() else account_id
+
     merged: list[TransactionRead] = []
     ledger_rows = prefix_scan(
         TABLE_LEDGER,
@@ -64,11 +67,11 @@ async def get_transactions(
         if parsed is None:
             continue
         acc, ts_us, typ, amt, tid = parsed
-        if acc != account_id:
+        if acc != normalized_id:
             continue
         merged.append(
             TransactionRead(
-                account_id=acc,
+                account_id=account_id,
                 timestamp=ts_us,
                 type=typ,
                 amount=amt,
