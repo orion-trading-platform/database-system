@@ -52,22 +52,42 @@ router = APIRouter(prefix="/api/ledger", tags=["Ledger"])
 def _parse_date_range(
     start_date: str, end_date: str
 ) -> tuple[datetime, datetime, str, str]:
-    try:
-        s = datetime.strptime(start_date, "%Y-%m-%d").date()
-        e = datetime.strptime(end_date, "%Y-%m-%d").date()
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="startDate and endDate must be YYYY-MM-DD",
-        ) from exc
-    if e < s:
+    # Accept either YYYY-MM-DD (treated as UTC day boundary — original behavior)
+    # or a full ISO-8601 datetime with timezone. The frontend sends ISO-8601 so
+    # the filter window matches the user's local day, avoiding the case where
+    # e.g. 2026-04-06T02:00Z (which renders as April 5 in UTC-5) leaks into a
+    # "April 6–8" filter.
+    def _parse_bound(val: str, is_end: bool) -> tuple[datetime, str]:
+        try:
+            d = datetime.strptime(val, "%Y-%m-%d").date()
+        except ValueError:
+            pass
+        else:
+            if is_end:
+                dt = datetime(d.year, d.month, d.day, 23, 59, 59, 999999, tzinfo=UTC)
+            else:
+                dt = datetime(d.year, d.month, d.day, 0, 0, 0, tzinfo=UTC)
+            return dt, d.isoformat()
+        try:
+            t = datetime.fromisoformat(val.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="startDate and endDate must be YYYY-MM-DD or ISO-8601",
+            ) from exc
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=UTC)
+        t = t.astimezone(UTC)
+        return t, t.date().isoformat()
+
+    start_utc, ns = _parse_bound(start_date, is_end=False)
+    end_utc, ne = _parse_bound(end_date, is_end=True)
+    if end_utc < start_utc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="endDate must be on or after startDate",
         )
-    start_utc = datetime(s.year, s.month, s.day, 0, 0, 0, tzinfo=UTC)
-    end_utc = datetime(e.year, e.month, e.day, 23, 59, 59, 999999, tzinfo=UTC)
-    return start_utc, end_utc, s.isoformat(), e.isoformat()
+    return start_utc, end_utc, ns, ne
 
 
 def _opt_str(data: dict[str, bytes], key: str) -> str | None:

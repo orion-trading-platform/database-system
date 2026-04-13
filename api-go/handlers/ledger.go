@@ -26,24 +26,46 @@ type LedgerHandler struct {
 
 const dateLayout = "2006-01-02"
 
+// parseBound accepts either YYYY-MM-DD (UTC day boundary, original behavior)
+// or a full ISO-8601 / RFC3339 datetime with timezone. The frontend sends
+// ISO-8601 so the filter window matches the user's local day.
+func parseBound(val string, isEnd bool) (time.Time, string, bool) {
+	if d, err := time.Parse(dateLayout, val); err == nil {
+		var t time.Time
+		if isEnd {
+			t = time.Date(d.Year(), d.Month(), d.Day(), 23, 59, 59, 999999999, time.UTC)
+		} else {
+			t = time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+		}
+		return t, d.Format(dateLayout), true
+	}
+	if t, err := time.Parse(time.RFC3339Nano, val); err == nil {
+		u := t.UTC()
+		return u, u.Format(dateLayout), true
+	}
+	if t, err := time.Parse(time.RFC3339, val); err == nil {
+		u := t.UTC()
+		return u, u.Format(dateLayout), true
+	}
+	return time.Time{}, "", false
+}
+
 func parseDateRangeUTC(startStr, endStr string) (start, end time.Time, normStart, normEnd string, errMsg string) {
 	if startStr == "" || endStr == "" {
 		return time.Time{}, time.Time{}, "", "", "startDate and endDate are required (YYYY-MM-DD)"
 	}
-	s, err := time.Parse(dateLayout, startStr)
-	if err != nil {
-		return time.Time{}, time.Time{}, "", "", "invalid startDate (use YYYY-MM-DD)"
+	s, ns, ok := parseBound(startStr, false)
+	if !ok {
+		return time.Time{}, time.Time{}, "", "", "invalid startDate (use YYYY-MM-DD or ISO-8601)"
 	}
-	e, err := time.Parse(dateLayout, endStr)
-	if err != nil {
-		return time.Time{}, time.Time{}, "", "", "invalid endDate (use YYYY-MM-DD)"
+	e, ne, ok := parseBound(endStr, true)
+	if !ok {
+		return time.Time{}, time.Time{}, "", "", "invalid endDate (use YYYY-MM-DD or ISO-8601)"
 	}
 	if e.Before(s) {
 		return time.Time{}, time.Time{}, "", "", "endDate must be on or after startDate"
 	}
-	start = time.Date(s.Year(), s.Month(), s.Day(), 0, 0, 0, 0, time.UTC)
-	end = time.Date(e.Year(), e.Month(), e.Day(), 23, 59, 59, 999999999, time.UTC)
-	return start, end, s.Format(dateLayout), e.Format(dateLayout), ""
+	return s, e, ns, ne, ""
 }
 
 // GetSummary returns P&L and balance metrics for a date range.
