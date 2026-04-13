@@ -38,4 +38,4 @@ deploy:
 
 # Helper for viewing logs
 logs:
-	gcloud logs read "resource.type=cloud_run_revision AND resource.labels.service_name=$(SERVICE_NAME)" --project=$(PROJECT_ID) --limit=20
+	gcloud run services logs read $(SERVICE_NAME) --project=$(PROJECT_ID) --region=$(REGION) --limit=20
