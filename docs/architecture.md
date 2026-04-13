@@ -76,6 +76,8 @@ Auth uses **Argon2id** (m=65536, t=3, p=4, salt=16 B, hash=32 B, PHC string form
 | --- | --- | --- |
 | `POST /orders` | — | `Orders` **`TICKER#PENDING#ts`** |
 | `GET /orders/active` | prefix scans on `Orders` for **PENDING** / **PARTIALLY_FILLED** (per ticker), or table prefix scan + in-memory filter if no ticker | — |
+| `GET /orders/{ticker}/{timestamp}` | up to two **`read_row`** attempts (**PENDING** then **PARTIALLY_FILLED**) | — |
+| `DELETE /orders/{ticker}/{timestamp}` | up to two **`read_row`** attempts (**PENDING** then **PARTIALLY_FILLED**) | **`delete_row`** resolved key |
 | `PATCH /orders/{ticker}/{timestamp}/status` | up to two **`read_row`** attempts (**PENDING** then **PARTIALLY_FILLED**) | **`delete_row`** old key, **`write_row`** new key (status may change key) |
 | `GET /holdings/{acc_id}` | prefix **`{acc_id}#`** on `Holdings` | — |
 | `PUT /holdings/{acc_id}` | — | **`{acc_id}#{ticker}`** upsert on `Holdings` |
