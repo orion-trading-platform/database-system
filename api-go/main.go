@@ -125,6 +125,7 @@ func main() {
 	r.Get("/orders/active", ordersH.GetActiveOrders)
 	r.Get("/orders/{ticker}/{timestamp}", ordersH.GetOrder)
 	r.Patch("/orders/{ticker}/{timestamp}/status", ordersH.PatchOrderStatus)
+	r.Delete("/orders/{ticker}/{timestamp}", ordersH.DeleteOrder)
 
 	// Holdings
 	holdingsH := &handlers.HoldingsHandler{Rows: db}

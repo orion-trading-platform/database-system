@@ -20,6 +20,7 @@ type orderRepository interface {
 	ResolvePendingOrPartial(ctx context.Context, ticker string, tsMicros int64) (rowKey string, data map[string][]byte, err error)
 	ReplaceRow(ctx context.Context, oldKey, newKey string, payload map[string]interface{}) error
 	Read(ctx context.Context, rowKey string) (map[string][]byte, error)
+	Delete(ctx context.Context, rowKey string) error
 }
 
 // OrdersHandler handles order endpoints.
@@ -191,4 +192,37 @@ func (h *OrdersHandler) GetOrder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, orders.ReadModel(rowKey, data))
+}
+
+// DeleteOrder handles DELETE /orders/{ticker}/{timestamp}
+func (h *OrdersHandler) DeleteOrder(w http.ResponseWriter, r *http.Request) {
+	ticker := r.PathValue("ticker")
+	tsStr := r.PathValue("timestamp")
+	if ticker == "" || tsStr == "" {
+		writeError(w, http.StatusBadRequest, "ticker and timestamp are required")
+		return
+	}
+
+	ts, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil || ts <= 0 {
+		writeError(w, http.StatusBadRequest, "timestamp must be a positive integer")
+		return
+	}
+
+	rowKey, data, err := h.Repo.ResolvePendingOrPartial(r.Context(), ticker, ts)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if data == nil {
+		writeError(w, http.StatusNotFound, "Order not found")
+		return
+	}
+
+	if err := h.Repo.Delete(r.Context(), rowKey); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }

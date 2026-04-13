@@ -124,3 +124,8 @@ func (r *BigtableRepository) ReplaceRow(ctx context.Context, oldKey, newKey stri
 func (r *BigtableRepository) Read(ctx context.Context, rowKey string) (map[string][]byte, error) {
 	return r.DB.ReadRow(ctx, database.TableOrders, rowKey)
 }
+
+// Delete removes a single order row by row key.
+func (r *BigtableRepository) Delete(ctx context.Context, rowKey string) error {
+	return r.DB.DeleteRow(ctx, database.TableOrders, rowKey)
+}

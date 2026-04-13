@@ -513,6 +513,70 @@ func TestGetOrder_BadTimestamp(t *testing.T) {
 	}
 }
 
+func TestDeleteOrder_Found(t *testing.T) {
+	db := newTestDB(t)
+	h := &OrdersHandler{Repo: orders.NewRepository(db)}
+
+	body := orderCreateJSON("AAPL", "u1", "acc1", 10.0, 150.0)
+	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateOrder(w, req)
+
+	var created models.OrderRead
+	json.NewDecoder(w.Body).Decode(&created)
+
+	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/orders/AAPL/%d", created.Timestamp), nil)
+	req.SetPathValue("ticker", "AAPL")
+	req.SetPathValue("timestamp", fmt.Sprintf("%d", created.Timestamp))
+	w = httptest.NewRecorder()
+	h.DeleteOrder(w, req)
+
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d: %s", w.Code, w.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/orders/AAPL/%d", created.Timestamp), nil)
+	req.SetPathValue("ticker", "AAPL")
+	req.SetPathValue("timestamp", fmt.Sprintf("%d", created.Timestamp))
+	w = httptest.NewRecorder()
+	h.GetOrder(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404 after delete, got %d", w.Code)
+	}
+}
+
+func TestDeleteOrder_NotFound(t *testing.T) {
+	db := newTestDB(t)
+	h := &OrdersHandler{Repo: orders.NewRepository(db)}
+
+	req := httptest.NewRequest(http.MethodDelete, "/orders/ZZZ/1700000000000000", nil)
+	req.SetPathValue("ticker", "ZZZ")
+	req.SetPathValue("timestamp", "1700000000000000")
+	w := httptest.NewRecorder()
+	h.DeleteOrder(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d", w.Code)
+	}
+}
+
+func TestDeleteOrder_BadTimestamp(t *testing.T) {
+	db := newTestDB(t)
+	h := &OrdersHandler{Repo: orders.NewRepository(db)}
+
+	req := httptest.NewRequest(http.MethodDelete, "/orders/AAPL/notanumber", nil)
+	req.SetPathValue("ticker", "AAPL")
+	req.SetPathValue("timestamp", "notanumber")
+	w := httptest.NewRecorder()
+	h.DeleteOrder(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("expected 400, got %d", w.Code)
+	}
+}
+
 func TestCreateOrder_MarketOrder(t *testing.T) {
 	db := newTestDB(t)
 	h := &OrdersHandler{Repo: orders.NewRepository(db)}
