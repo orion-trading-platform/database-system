@@ -112,6 +112,75 @@ class TestOrderEndpoints:
         data = response.json()
         assert len(data["orders"]) == 3
 
+    def test_get_order_found(self, client):
+        create_resp = client.post(
+            "/orders",
+            json={
+                "ticker": "AAPL",
+                "user_id": "u1",
+                "account_id": "acc1",
+                "side": "BUY",
+                "order_type": "LIMIT",
+                "quantity": 10.0,
+                "limit_price": 150.0,
+            },
+        )
+        assert create_resp.status_code == 201
+        created = create_resp.json()
+
+        resp = client.get(f"/orders/AAPL/{created['timestamp']}")
+        assert resp.status_code == 200
+
+        data = resp.json()
+        assert data["ticker"] == "AAPL"
+        assert data["timestamp"] == created["timestamp"]
+        assert data["status"] == "PENDING"
+
+
+    def test_get_order_not_found(self, client):
+        resp = client.get("/orders/ZZZ/1700000000000000")
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Order not found"
+
+
+    def test_get_order_bad_timestamp(self, client):
+        resp = client.get("/orders/AAPL/notanumber")
+        assert resp.status_code == 422
+
+
+    def test_delete_order_found(self, client):
+        create_resp = client.post(
+            "/orders",
+            json={
+                "ticker": "AAPL",
+                "user_id": "u1",
+                "account_id": "acc1",
+                "side": "BUY",
+                "order_type": "LIMIT",
+                "quantity": 10.0,
+                "limit_price": 150.0,
+            },
+        )
+        assert create_resp.status_code == 201
+        created = create_resp.json()
+
+        resp = client.delete(f"/orders/AAPL/{created['timestamp']}")
+        assert resp.status_code == 204
+
+        get_resp = client.get(f"/orders/AAPL/{created['timestamp']}")
+        assert get_resp.status_code == 404
+
+
+    def test_delete_order_not_found(self, client):
+        resp = client.delete("/orders/ZZZ/1700000000000000")
+        assert resp.status_code == 404
+        assert resp.json()["detail"] == "Order not found"
+
+
+    def test_delete_order_bad_timestamp(self, client):
+        resp = client.delete("/orders/AAPL/notanumber")
+        assert resp.status_code == 422
+
     def test_market_order_zero_limit(self, client):
         r = client.post(
             "/orders",

@@ -136,3 +136,57 @@ async def patch_order_status(
             detail="failed to read updated order",
         )
     return read_order_model(new_key, read_back)
+
+
+@router.get(
+    "/{ticker}/{timestamp}",
+    response_model=OrderRead,
+    summary="Get order by ticker and timestamp",
+    description="Retrieve a single active order by ticker and timestamp.",
+)
+async def get_order(
+    ticker: str,
+    timestamp: int,
+    repo: OrdersRepoDep,
+) -> OrderRead:
+    if ticker == "" or timestamp <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ticker and timestamp are required",
+        )
+
+    row_key, data = repo.resolve_pending_or_partial(ticker, timestamp)
+    if row_key is None or data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    return read_order_model(row_key, data)
+
+
+@router.delete(
+    "/{ticker}/{timestamp}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete order by ticker and timestamp",
+    description="Delete a single active order by ticker and timestamp.",
+)
+async def delete_order(
+    ticker: str,
+    timestamp: int,
+    repo: OrdersRepoDep,
+) -> None:
+    if ticker == "" or timestamp <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="ticker and timestamp are required",
+        )
+
+    row_key, data = repo.resolve_pending_or_partial(ticker, timestamp)
+    if row_key is None or data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found",
+        )
+
+    repo.delete(row_key)
