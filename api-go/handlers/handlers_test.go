@@ -245,6 +245,157 @@ func TestUpdateBalance_InsufficientFunds(t *testing.T) {
 	}
 }
 
+func TestDeposit(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{Rows: db}
+	seedAccount(t, db, "acc_dep1", 1000.0, 1)
+
+	body := `{"amount":250.0}`
+	req := httptest.NewRequest(http.MethodPost, "/accounts/acc_dep1/deposit", bytes.NewBufferString(body))
+	req.SetPathValue("account_id", "acc_dep1")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Deposit(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var bal models.BalanceRead
+	json.NewDecoder(w.Body).Decode(&bal)
+	if bal.Balance != 1250.0 {
+		t.Errorf("balance = %v, want 1250", bal.Balance)
+	}
+	if bal.Version != 2 {
+		t.Errorf("version = %d, want 2", bal.Version)
+	}
+	if bal.Currency != "USD" {
+		t.Errorf("currency = %q, want USD", bal.Currency)
+	}
+}
+
+func TestDeposit_NotFound(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{Rows: db}
+
+	body := `{"amount":100.0}`
+	req := httptest.NewRequest(http.MethodPost, "/accounts/no_such/deposit", bytes.NewBufferString(body))
+	req.SetPathValue("account_id", "no_such")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Deposit(w, req)
+
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d", w.Code)
+	}
+}
+
+func TestDeposit_ZeroAmount(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{Rows: db}
+	seedAccount(t, db, "acc_dep2", 1000.0, 1)
+
+	body := `{"amount":0}`
+	req := httptest.NewRequest(http.MethodPost, "/accounts/acc_dep2/deposit", bytes.NewBufferString(body))
+	req.SetPathValue("account_id", "acc_dep2")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Deposit(w, req)
+
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("expected 422, got %d", w.Code)
+	}
+}
+
+func TestDeposit_NegativeAmount(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{Rows: db}
+	seedAccount(t, db, "acc_dep3", 1000.0, 1)
+
+	body := `{"amount":-50.0}`
+	req := httptest.NewRequest(http.MethodPost, "/accounts/acc_dep3/deposit", bytes.NewBufferString(body))
+	req.SetPathValue("account_id", "acc_dep3")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Deposit(w, req)
+
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Errorf("expected 422, got %d", w.Code)
+	}
+}
+
+func TestDeposit_MultipleDeposits(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{Rows: db}
+	seedAccount(t, db, "acc_dep4", 1000.0, 1)
+
+	for i := range 3 {
+		body := `{"amount":100.0}`
+		req := httptest.NewRequest(http.MethodPost, "/accounts/acc_dep4/deposit", bytes.NewBufferString(body))
+		req.SetPathValue("account_id", "acc_dep4")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.Deposit(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("deposit %d: expected 200, got %d: %s", i+1, w.Code, w.Body.String())
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/accounts/acc_dep4/balance", nil)
+	req.SetPathValue("account_id", "acc_dep4")
+	w := httptest.NewRecorder()
+	h.GetBalance(w, req)
+
+	var bal models.BalanceRead
+	json.NewDecoder(w.Body).Decode(&bal)
+	if bal.Balance != 1300.0 {
+		t.Errorf("balance = %v, want 1300", bal.Balance)
+	}
+	if bal.Version != 4 {
+		t.Errorf("version = %d, want 4", bal.Version)
+	}
+}
+
+func TestDeposit_RecordsInLedger(t *testing.T) {
+	db := newTestDB(t)
+	h := &AccountsHandler{Rows: db}
+	txH := &TransactionsHandler{Rows: db}
+	seedAccount(t, db, "acc_dep5", 500.0, 1)
+
+	body := `{"amount":300.0}`
+	req := httptest.NewRequest(http.MethodPost, "/accounts/acc_dep5/deposit", bytes.NewBufferString(body))
+	req.SetPathValue("account_id", "acc_dep5")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Deposit(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("deposit failed: %d %s", w.Code, w.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/transactions?account_id=acc_dep5", nil)
+	w = httptest.NewRecorder()
+	txH.GetTransactions(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("get transactions failed: %d", w.Code)
+	}
+
+	var list models.TransactionList
+	json.NewDecoder(w.Body).Decode(&list)
+	if list.Total < 1 {
+		t.Fatalf("expected at least 1 transaction, got %d", list.Total)
+	}
+	found := false
+	for _, tx := range list.Transactions {
+		if tx.Type == "DEPOSIT" && tx.Amount == 300.0 {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected a DEPOSIT of 300.0 in transactions")
+	}
+}
+
 func seedTicker(t *testing.T, db *database.DB, symbol, company, sector string, active bool) {
 	t.Helper()
 	key := fmt.Sprintf("ticker#%s", symbol)

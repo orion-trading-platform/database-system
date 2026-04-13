@@ -60,6 +60,10 @@ type AccessTokenResponse struct {
 	TokenType   string `json:"token_type"`
 }
 
+type DepositRequest struct {
+	Amount float64 `json:"amount"`
+}
+
 type BalanceUpdate struct {
 	Amount  float64 `json:"amount"`
 	Version int64   `json:"version"`

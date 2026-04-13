@@ -97,6 +97,7 @@ func main() {
 	accountsH := &handlers.AccountsHandler{Rows: db}
 	r.Get("/accounts/{account_id}/balance", accountsH.GetBalance)
 	r.Patch("/accounts/{account_id}/balance", accountsH.UpdateBalance)
+	r.Post("/accounts/{account_id}/deposit", accountsH.Deposit)
 
 	// Tickers
 	tickersH := &handlers.TickersHandler{Rows: db}
