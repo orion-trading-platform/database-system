@@ -766,6 +766,26 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// DeleteMe handles DELETE /auth/me
+func (h *AuthHandler) DeleteMe(w http.ResponseWriter, r *http.Request) {
+	uid, _ := UserIDFromCtx(r.Context())
+	userKey := database.CreateRowKey("user", uid)
+	data, err := h.Rows.ReadRow(r.Context(), database.TableUsers, userKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if data == nil {
+		writeError(w, http.StatusNotFound, "User not found")
+		return
+	}
+	email := database.DecodeString(data["email"])
+	emailKey := fmt.Sprintf("user_email#%s", email)
+	_ = h.Rows.DeleteRow(r.Context(), database.TableUsers, userKey)
+	_ = h.Rows.DeleteRow(r.Context(), database.TableUsers, emailKey)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // --- Internal helpers ---
 
 func (h *AuthHandler) mintTokenPair(ctx context.Context, userID string) (models.TokenPair, error) {

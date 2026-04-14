@@ -91,3 +91,8 @@ class AuthService(ABC):
     def reset_password(self, token: str, new_password: str) -> None:
         """Complete the reset flow."""
         ...
+
+    @abstractmethod
+    def delete_user(self, access_token: str) -> None:
+        """Delete the authenticated user's account permanently."""
+        ...
