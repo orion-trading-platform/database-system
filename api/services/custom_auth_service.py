@@ -19,6 +19,7 @@ from database.bigtable import (
     create_row_key,
     decode_int,
     decode_string,
+    delete_row,
     read_row,
     write_row,
 )
@@ -311,3 +312,15 @@ class CustomAuthService(AuthService):
             "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
         })
         self._store.delete(f"pr:{token_hash}")
+
+    def delete_user(self, access_token: str) -> None:
+        payload = _decode_access(access_token)
+        uid = payload["sub"]
+        data = self._user_by_id(uid)
+        if not data:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+        email = decode_string(data.get("email", b""))
+        user_key = create_row_key("user", uid)
+        email_key = f"user_email#{email}".encode()
+        delete_row(TABLE_USERS, user_key)
+        delete_row(TABLE_USERS, email_key)

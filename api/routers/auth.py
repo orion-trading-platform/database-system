@@ -179,3 +179,12 @@ def me_accounts(
 ):
     user = svc.get_current_user(token)
     return _get_accounts_for_user(user.user_id)
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_me(
+    token: str = Depends(oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+):
+    svc.delete_user(token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
