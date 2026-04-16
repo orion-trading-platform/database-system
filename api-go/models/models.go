@@ -256,6 +256,18 @@ type ActivityPage struct {
 	TotalPages int            `json:"totalPages"`
 }
 
+// LedgerHistoryEntry is a daily summary snapshot.
+type LedgerHistoryEntry struct {
+	LedgerSummary
+	Date string `json:"date"`
+}
+
+// LedgerHistory is a chronological list of daily summaries.
+type LedgerHistory struct {
+	AccountID string               `json:"accountId"`
+	History   []LedgerHistoryEntry `json:"history"`
+}
+
 type ErrorResponse struct {
 	Detail string `json:"detail"`
 }

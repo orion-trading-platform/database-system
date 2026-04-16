@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Query, status
 
@@ -14,6 +14,7 @@ from database.bigtable import (
     parse_row_key,
     prefix_scan,
     read_row,
+    create_row_key,
 )
 from ledger_shared import (
     COL_ACCT_VAL,
@@ -43,8 +44,16 @@ from ledger_shared import (
     activity_prefix as _activity_prefix,
     index_key as _index_key,
     summary_key as _summary_key,
+    salt_prefix,
 )
-from models.schemas import ActivityDetail, ActivityItem, ActivityPage, LedgerSummary
+from models.schemas import (
+    ActivityDetail,
+    ActivityItem,
+    ActivityPage,
+    LedgerHistory,
+    LedgerHistoryEntry,
+    LedgerSummary,
+)
 
 router = APIRouter(prefix="/api/ledger", tags=["Ledger"])
 
@@ -292,3 +301,61 @@ async def get_ledger_activity_by_id(id: str) -> ActivityDetail:  # noqa: A002
     parts = parse_row_key(pk_bytes)
     aid = parts[4] if len(parts) == 5 and parts[0] == "L" else id
     return _decode_activity_detail(aid, data)
+
+
+@router.get(
+    "/history",
+    response_model=LedgerHistory,
+    response_model_by_alias=True,
+    summary="Ledger history",
+    description="Chronological daily account value snapshots (startDate == endDate rows). Defaults to last 30 days.",
+)
+async def get_ledger_history(
+    account_id: str = Query(..., description="Account identifier."),
+    start_date: str | None = Query(None, alias="startDate"),
+    end_date: str | None = Query(None, alias="endDate"),
+) -> LedgerHistory:
+    # Default range is last 30 days
+    if not end_date:
+        now = datetime.now(UTC)
+        end_date = now.strftime("%Y-%m-%d")
+    if not start_date:
+        end_dt, _, _, _ = _parse_date_range(end_date, end_date)
+        start_dt = end_dt - timedelta(days=29)  # 30 days inclusive
+        start_date = start_dt.strftime("%Y-%m-%d")
+
+    start_utc, end_utc, ns, ne = _parse_date_range(start_date, end_date)
+
+    # Prefix scan for all summaries of this account
+    # S#<salt>#<accountID>#
+    prefix = create_row_key("S", salt_prefix(account_id), account_id) + b"#"
+    rows = prefix_scan(TABLE_LEDGER, prefix)
+
+    history: list[LedgerHistoryEntry] = []
+    for row_key, data in rows:
+        parts = parse_row_key(row_key)
+        # S#<salt>#<accountID>#<start>#<end>
+        if len(parts) != 5 or parts[0] != "S":
+            continue
+
+        s_date = parts[3]
+        e_date = parts[4]
+
+        # Only daily summaries
+        if s_date != e_date:
+            continue
+
+        row_dt, _, _, _ = _parse_date_range(s_date, e_date)
+        if start_utc <= row_dt <= end_utc:
+            summary = _decode_summary(data)
+            history.append(
+                LedgerHistoryEntry(
+                    date=s_date,
+                    **summary.model_dump(),
+                )
+            )
+
+    # Chronological sort
+    history.sort(key=lambda x: x.date)
+
+    return LedgerHistory(account_id=account_id, history=history)

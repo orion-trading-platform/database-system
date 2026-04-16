@@ -12,11 +12,11 @@ import (
 	"trading-platform-api-go/models"
 )
 
-// ledgerHTTPService is *ledger.Service as used by LedgerHandler.
 type ledgerHTTPService interface {
 	GetSummary(ctx context.Context, accountID, startDate, endDate string) (models.LedgerSummary, error)
 	ListActivity(ctx context.Context, q ledger.ListActivityQuery) (models.ActivityPage, error)
 	GetActivityDetail(ctx context.Context, activityID string) (models.ActivityDetail, bool, error)
+	GetHistory(ctx context.Context, accountID, startDate, endDate string) (models.LedgerHistory, error)
 }
 
 // LedgerHandler serves the account ledger HTTP API.
@@ -158,4 +158,42 @@ func (h *LedgerHandler) GetActivityByID(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+// GetHistory returns chronological daily summaries for an account.
+func (h *LedgerHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	accountID := q.Get("account_id")
+	if accountID == "" {
+		writeError(w, http.StatusBadRequest, "account_id query parameter is required")
+		return
+	}
+
+	startDate := q.Get("startDate")
+	endDate := q.Get("endDate")
+
+	// Default range: last 30 days
+	if endDate == "" {
+		endDate = time.Now().UTC().Format(dateLayout)
+	}
+	if startDate == "" {
+		endT, _, ok := parseBound(endDate, true)
+		if ok {
+			startT := endT.AddDate(0, 0, -29)
+			startDate = startT.Format(dateLayout)
+		}
+	}
+
+	_, _, ns, ne, errMsg := parseDateRangeUTC(startDate, endDate)
+	if errMsg != "" {
+		writeError(w, http.StatusBadRequest, errMsg)
+		return
+	}
+
+	history, err := h.Svc.GetHistory(r.Context(), accountID, ns, ne)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, history)
 }

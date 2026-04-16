@@ -226,6 +226,7 @@ type fakeLedgerStore struct {
 	activities  []Row
 	resolvePK   string
 	activityRow map[string][]byte
+	summaries   []Row
 }
 
 func (f *fakeLedgerStore) GetSummary(_ context.Context, _, _, _ string) (map[string][]byte, error) {
@@ -244,6 +245,10 @@ func (f *fakeLedgerStore) ReadActivityRow(_ context.Context, _ string) (map[stri
 	return f.activityRow, nil
 }
 
+func (f *fakeLedgerStore) ListSummaryRows(_ context.Context, _ string) ([]Row, error) {
+	return f.summaries, nil
+}
+
 func TestService_GetSummary_EmptyStore(t *testing.T) {
 	svc := &Service{Store: &fakeLedgerStore{}}
 	sum, err := svc.GetSummary(context.Background(), "acct", "2025-01-01", "2025-01-07")
@@ -252,5 +257,27 @@ func TestService_GetSummary_EmptyStore(t *testing.T) {
 	}
 	if sum.NetPL != 0 || sum.BuyingPower != 0 {
 		t.Fatalf("nil summary map should decode zeros, got %+v", sum)
+	}
+}
+
+func TestService_GetHistory_FilterAndSort(t *testing.T) {
+	acc := "hacc"
+	rows := []Row{
+		{Key: "S#salt#" + acc + "#2025-01-05#2025-01-05", Data: map[string][]byte{ColAccountValue: database.EncodeFloat(50)}},
+		{Key: "S#salt#" + acc + "#2025-01-01#2025-01-01", Data: map[string][]byte{ColAccountValue: database.EncodeFloat(10)}},
+		{Key: "S#salt#" + acc + "#2025-01-10#2025-01-10", Data: map[string][]byte{ColAccountValue: database.EncodeFloat(100)}},
+		{Key: "S#salt#" + acc + "#2025-01-01#2025-01-15", Data: map[string][]byte{ColAccountValue: database.EncodeFloat(999)}}, // Non-daily
+	}
+	svc := &Service{Store: &fakeLedgerStore{summaries: rows}}
+
+	h, err := svc.GetHistory(context.Background(), acc, "2025-01-01", "2025-01-15")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.History) != 3 {
+		t.Fatalf("expected 3 entries, got %d", len(h.History))
+	}
+	if h.History[0].Date != "2025-01-01" || h.History[2].Date != "2025-01-10" {
+		t.Fatalf("sort or filtering failed: %+v", h.History)
 	}
 }
