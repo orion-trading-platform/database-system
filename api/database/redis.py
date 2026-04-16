@@ -25,6 +25,9 @@ class TokenStore(ABC):
     @abstractmethod
     def delete(self, key: str) -> None: ...
 
+    @abstractmethod
+    def incr(self, key: str) -> int: ...
+
 
 class RedisTokenStore(TokenStore):
     def __init__(self, client: redis.Redis):
@@ -38,6 +41,9 @@ class RedisTokenStore(TokenStore):
 
     def delete(self, key: str) -> None:
         self._r.delete(key)
+
+    def incr(self, key: str) -> int:
+        return int(self._r.incr(key))
 
 
 class InMemoryTokenStore(TokenStore):
@@ -64,6 +70,13 @@ class InMemoryTokenStore(TokenStore):
 
     def delete(self, key: str) -> None:
         self._data.pop(key, None)
+
+    def incr(self, key: str) -> int:
+        item = self._data.get(key)
+        current = int(item[1]) if item else 0
+        new_val = current + 1
+        self._data[key] = (float("inf"), str(new_val))
+        return new_val
 
 
 def _env_bool(name: str, default: bool) -> bool:

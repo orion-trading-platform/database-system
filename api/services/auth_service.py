@@ -74,8 +74,7 @@ class AuthService(ABC):
     @abstractmethod
     def change_password(
         self, access_token: str, current_password: str, new_password: str
-    ) -> None:
-        ...
+    ) -> None: ...
 
     @abstractmethod
     def set_password(self, access_token: str, new_password: str) -> None:

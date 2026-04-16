@@ -3,6 +3,7 @@
 import pytest
 import uuid
 from fastapi.testclient import TestClient
+from fastapi import HTTPException
 
 
 # ---------------------------------------------------------------------------
@@ -15,11 +16,20 @@ USER_PASSWORD = "strongpass123"
 
 def _register(client: TestClient, email=USER_EMAIL, password=USER_PASSWORD):
     random_ip = str(uuid.uuid4())
-    return client.post("/auth/register", json={"email": email, "password": password}, headers={"X-Forwarded-For": random_ip})
+    return client.post(
+        "/auth/register",
+        json={"email": email, "password": password},
+        headers={"X-Forwarded-For": random_ip},
+    )
+
 
 def _login(client: TestClient, email=USER_EMAIL, password=USER_PASSWORD):
     random_ip = str(uuid.uuid4())
-    return client.post("/auth/login", json={"email": email, "password": password}, headers={"X-Forwarded-For": random_ip})
+    return client.post(
+        "/auth/login",
+        json={"email": email, "password": password},
+        headers={"X-Forwarded-For": random_ip},
+    )
 
 
 def _auth_header(access_token: str) -> dict:
@@ -473,9 +483,7 @@ class TestAuthLifecycle:
 
         # 5. Logout
         assert (
-            client.post(
-                "/auth/logout", json={"refresh_token": new_refresh}
-            ).status_code
+            client.post("/auth/logout", json={"refresh_token": new_refresh}).status_code
             == 204
         )
 
@@ -492,9 +500,10 @@ class TestAuthLifecycle:
 # Password Validation - Service Layer Tests (bypass Pydantic)
 # ---------------------------------------------------------------------------
 
+
 class TestPasswordValidationServiceLayer:
     """Test _validate_password directly at the service layer.
-    
+
     These tests verify that password validation works even when Pydantic
     constraints are bypassed, ensuring the service layer is the authoritative
     validation gate.
@@ -502,7 +511,6 @@ class TestPasswordValidationServiceLayer:
 
     def test_validate_password_7_chars_register(self, auth_service):
         """Service layer rejects 7-char password on register."""
-        from fastapi import HTTPException
         with pytest.raises(HTTPException) as exc_info:
             auth_service.register("user@example.com", "1234567")
         assert exc_info.value.status_code == 400
@@ -510,7 +518,6 @@ class TestPasswordValidationServiceLayer:
 
     def test_validate_password_129_chars_register(self, auth_service):
         """Service layer rejects 129-char password on register."""
-        from fastapi import HTTPException
         long_password = "a" * 129
         with pytest.raises(HTTPException) as exc_info:
             auth_service.register("user@example.com", long_password)
@@ -519,7 +526,6 @@ class TestPasswordValidationServiceLayer:
 
     def test_validate_password_empty_register(self, auth_service):
         """Service layer rejects empty password on register."""
-        from fastapi import HTTPException
         with pytest.raises(HTTPException) as exc_info:
             auth_service.register("user@example.com", "")
         assert exc_info.value.status_code == 400
@@ -540,44 +546,47 @@ class TestPasswordValidationServiceLayer:
 
     def test_validate_password_7_chars_change(self, auth_service):
         """Service layer rejects 7-char password on change_password."""
-        from fastapi import HTTPException
         # First create a user
-        user = auth_service.register("user@example.com", "validpass123")
-        
+        _ = auth_service.register("user@example.com", "validpass123")
+
         # Get access token
         token_result = auth_service.login("user@example.com", "validpass123")
-        
+
         # Try to change password to 7-char
         with pytest.raises(HTTPException) as exc_info:
-            auth_service.change_password(token_result.access_token, "validpass123", "1234567")
+            auth_service.change_password(
+                token_result.access_token, "validpass123", "1234567"
+            )
         assert exc_info.value.status_code == 400
         assert "8-128 characters" in exc_info.value.detail
 
     def test_validate_password_129_chars_change(self, auth_service):
         """Service layer rejects 129-char password on change_password."""
-        from fastapi import HTTPException
+
         # First create a user
-        user = auth_service.register("user@example.com", "validpass123")
-        
+        _ = auth_service.register("user@example.com", "validpass123")
+
         # Get access token
         token_result = auth_service.login("user@example.com", "validpass123")
-        
+
         # Try to change password to 129-char
         long_password = "a" * 129
         with pytest.raises(HTTPException) as exc_info:
-            auth_service.change_password(token_result.access_token, "validpass123", long_password)
+            auth_service.change_password(
+                token_result.access_token, "validpass123", long_password
+            )
         assert exc_info.value.status_code == 400
         assert "8-128 characters" in exc_info.value.detail
 
     def test_validate_password_empty_change(self, auth_service):
         """Service layer rejects empty password on change_password."""
-        from fastapi import HTTPException
+
         # First create a user
-        user = auth_service.register("user@example.com", "validpass123")
-        
+        _ = auth_service.register("user@example.com", "validpass123")
+
         # Get access token
         token_result = auth_service.login("user@example.com", "validpass123")
-        
+
         # Try to change password to empty
         with pytest.raises(HTTPException) as exc_info:
             auth_service.change_password(token_result.access_token, "validpass123", "")
@@ -587,14 +596,16 @@ class TestPasswordValidationServiceLayer:
     def test_validate_password_8_chars_change_valid(self, auth_service):
         """Service layer accepts 8-char password on change_password."""
         # First create a user
-        user = auth_service.register("user@example.com", "validpass123")
-        
+        _ = auth_service.register("user@example.com", "validpass123")
+
         # Get access token
         token_result = auth_service.login("user@example.com", "validpass123")
-        
+
         # Change password to 8-char
-        auth_service.change_password(token_result.access_token, "validpass123", "12345678")
-        
+        auth_service.change_password(
+            token_result.access_token, "validpass123", "12345678"
+        )
+
         # Verify new password works
         new_token_result = auth_service.login("user@example.com", "12345678")
         assert new_token_result.access_token is not None
@@ -602,38 +613,40 @@ class TestPasswordValidationServiceLayer:
     def test_validate_password_128_chars_change_valid(self, auth_service):
         """Service layer accepts 128-char password on change_password."""
         # First create a user
-        user = auth_service.register("user@example.com", "validpass123")
-        
+        _ = auth_service.register("user@example.com", "validpass123")
+
         # Get access token
         token_result = auth_service.login("user@example.com", "validpass123")
-        
+
         # Change password to 128-char
         long_password = "a" * 128
-        auth_service.change_password(token_result.access_token, "validpass123", long_password)
-        
+        auth_service.change_password(
+            token_result.access_token, "validpass123", long_password
+        )
+
         # Verify new password works
         new_token_result = auth_service.login("user@example.com", long_password)
         assert new_token_result.access_token is not None
 
     def test_validate_password_7_chars_reset(self, auth_service, token_store):
         """Service layer rejects 7-char password on reset_password."""
-        from fastapi import HTTPException
         import secrets
         from services.custom_auth_service import _sha256
-        
+
         # Create a user and initiate password reset
         user = auth_service.register("user@example.com", "validpass123")
         auth_service.forgot_password("user@example.com")
-        
+
         # Extract the reset token (it's stored hashed)
         # We need to replicate the flow to get the raw token
         raw_token = secrets.token_urlsafe(48)
         token_hash = _sha256(raw_token)
         from config import settings
+
         RESET_TTL_MINUTES = settings.reset_token_expire_minutes
         ttl = RESET_TTL_MINUTES * 60
         token_store.setex(f"pr:{token_hash}", ttl, str(user.user_id))
-        
+
         # Try to reset with 7-char password
         with pytest.raises(HTTPException) as exc_info:
             auth_service.reset_password(raw_token, "1234567")
@@ -642,22 +655,22 @@ class TestPasswordValidationServiceLayer:
 
     def test_validate_password_129_chars_reset(self, auth_service, token_store):
         """Service layer rejects 129-char password on reset_password."""
-        from fastapi import HTTPException
         import secrets
         from services.custom_auth_service import _sha256
-        
-        # Create a user and initiate password reset  
+
+        # Create a user and initiate password reset
         user = auth_service.register("user@example.com", "validpass123")
         auth_service.forgot_password("user@example.com")
-        
+
         # Create a valid reset token
         raw_token = secrets.token_urlsafe(48)
         token_hash = _sha256(raw_token)
         from config import settings
+
         RESET_TTL_MINUTES = settings.reset_token_expire_minutes
         ttl = RESET_TTL_MINUTES * 60
         token_store.setex(f"pr:{token_hash}", ttl, str(user.user_id))
-        
+
         # Try to reset with 129-char password
         long_password = "a" * 129
         with pytest.raises(HTTPException) as exc_info:
@@ -667,22 +680,22 @@ class TestPasswordValidationServiceLayer:
 
     def test_validate_password_empty_reset(self, auth_service, token_store):
         """Service layer rejects empty password on reset_password."""
-        from fastapi import HTTPException
         import secrets
         from services.custom_auth_service import _sha256
-        
+
         # Create a user and initiate password reset
         user = auth_service.register("user@example.com", "validpass123")
         auth_service.forgot_password("user@example.com")
-        
+
         # Create a valid reset token
         raw_token = secrets.token_urlsafe(48)
         token_hash = _sha256(raw_token)
         from config import settings
+
         RESET_TTL_MINUTES = settings.reset_token_expire_minutes
         ttl = RESET_TTL_MINUTES * 60
         token_store.setex(f"pr:{token_hash}", ttl, str(user.user_id))
-        
+
         # Try to reset with empty password
         with pytest.raises(HTTPException) as exc_info:
             auth_service.reset_password(raw_token, "")
@@ -693,21 +706,22 @@ class TestPasswordValidationServiceLayer:
         """Service layer accepts 8-char password on reset_password."""
         import secrets
         from services.custom_auth_service import _sha256
-        
+
         # Create a user
         user = auth_service.register("user@example.com", "validpass123")
-        
+
         # Create a valid reset token
         raw_token = secrets.token_urlsafe(48)
         token_hash = _sha256(raw_token)
         from config import settings
+
         RESET_TTL_MINUTES = settings.reset_token_expire_minutes
         ttl = RESET_TTL_MINUTES * 60
         token_store.setex(f"pr:{token_hash}", ttl, str(user.user_id))
-        
+
         # Reset with 8-char password
         auth_service.reset_password(raw_token, "12345678")
-        
+
         # Verify new password works
         token_result = auth_service.login("user@example.com", "12345678")
         assert token_result.access_token is not None
@@ -716,22 +730,23 @@ class TestPasswordValidationServiceLayer:
         """Service layer accepts 128-char password on reset_password."""
         import secrets
         from services.custom_auth_service import _sha256
-        
+
         # Create a user
         user = auth_service.register("user@example.com", "validpass123")
-        
+
         # Create a valid reset token
         raw_token = secrets.token_urlsafe(48)
         token_hash = _sha256(raw_token)
         long_password = "a" * 128
         from config import settings
+
         RESET_TTL_MINUTES = settings.reset_token_expire_minutes
         ttl = RESET_TTL_MINUTES * 60
         token_store.setex(f"pr:{token_hash}", ttl, str(user.user_id))
-        
+
         # Reset with 128-char password
         auth_service.reset_password(raw_token, long_password)
-        
+
         # Verify new password works
         token_result = auth_service.login("user@example.com", long_password)
         assert token_result.access_token is not None
@@ -744,7 +759,7 @@ class TestPasswordValidationServiceLayer:
 
 class TestTimingSafeLogin:
     """Test timing-safe login implementation.
-    
+
     These tests verify that login attempts take consistent time regardless
     of whether the user exists or the password is correct, preventing
     timing-based user enumeration attacks.
@@ -752,7 +767,6 @@ class TestTimingSafeLogin:
 
     def test_login_timing_safe_user_not_found(self, auth_service):
         """Login with non-existent user should fail but take same time as wrong password."""
-        from fastapi import HTTPException
         with pytest.raises(HTTPException) as exc_info:
             auth_service.login("nonexistent@example.com", "somepassword123")
         assert exc_info.value.status_code == 401
@@ -762,8 +776,7 @@ class TestTimingSafeLogin:
         """Login with existing user but wrong password should fail."""
         # First create a user
         auth_service.register("user@example.com", "correctpassword123")
-        
-        from fastapi import HTTPException
+
         with pytest.raises(HTTPException) as exc_info:
             auth_service.login("user@example.com", "wrongpassword123")
         assert exc_info.value.status_code == 401
@@ -773,7 +786,7 @@ class TestTimingSafeLogin:
         """Login with correct credentials should succeed."""
         # First create a user
         auth_service.register("user@example.com", "correctpassword123")
-        
+
         # Login should succeed
         result = auth_service.login("user@example.com", "correctpassword123")
         assert result.access_token is not None
@@ -783,49 +796,200 @@ class TestTimingSafeLogin:
         """Login should work with case-insensitive email matching."""
         # Register with mixed case
         auth_service.register("User@Example.COM", "password123")
-        
+
         # Login with different case should work
         result = auth_service.login("user@example.com", "password123")
         assert result.access_token is not None
 
 
 # ---------------------------------------------------------------------------
+# Token invalidation after password change / reset
+# ---------------------------------------------------------------------------
+
+
+class TestTokenInvalidation:
+    """After a password change or reset, all previously issued tokens must return 401."""
+
+    def test_access_token_invalidated_after_change_password(self, client):
+        _register(client)
+        tokens = _login(client).json()
+        old_access = tokens["access_token"]
+
+        client.post(
+            "/auth/change-password",
+            json={"current_password": USER_PASSWORD, "new_password": "newpass12345"},
+            headers=_auth_header(old_access),
+        )
+
+        resp = client.get("/auth/me", headers=_auth_header(old_access))
+        assert resp.status_code == 401
+
+    def test_refresh_token_invalidated_after_change_password(self, client):
+        _register(client)
+        tokens = _login(client).json()
+        old_refresh = tokens["refresh_token"]
+        old_access = tokens["access_token"]
+
+        client.post(
+            "/auth/change-password",
+            json={"current_password": USER_PASSWORD, "new_password": "newpass12345"},
+            headers=_auth_header(old_access),
+        )
+
+        resp = client.post("/auth/refresh", json={"refresh_token": old_refresh})
+        assert resp.status_code == 401
+
+    def test_new_tokens_valid_after_change_password(self, client):
+        _register(client)
+        old_access = _login(client).json()["access_token"]
+
+        client.post(
+            "/auth/change-password",
+            json={"current_password": USER_PASSWORD, "new_password": "newpass12345"},
+            headers=_auth_header(old_access),
+        )
+
+        new_tokens = _login(client, password="newpass12345").json()
+        resp = client.get("/auth/me", headers=_auth_header(new_tokens["access_token"]))
+        assert resp.status_code == 200
+
+    def test_access_token_invalidated_after_reset_password(self, client, token_store):
+        from services.custom_auth_service import _sha256
+        from config import settings
+
+        _register(client)
+        tokens = _login(client).json()
+        old_access = tokens["access_token"]
+
+        # Inject a valid reset token directly (same pattern as test_reset_password_full_flow)
+        import secrets
+
+        raw_token = secrets.token_hex(8)
+        token_hash = _sha256(raw_token)
+        ttl = settings.reset_token_expire_minutes * 60
+
+        # Get user_id via /auth/me
+        user_id = client.get("/auth/me", headers=_auth_header(old_access)).json()[
+            "user_id"
+        ]
+        token_store.setex(f"pr:{token_hash}", ttl, user_id)
+
+        client.post(
+            "/auth/reset-password",
+            json={"token": raw_token, "new_password": "newpass12345"},
+        )
+
+        resp = client.get("/auth/me", headers=_auth_header(old_access))
+        assert resp.status_code == 401
+
+    def test_refresh_token_invalidated_after_reset_password(self, client, token_store):
+        from services.custom_auth_service import _sha256
+        from config import settings
+        import secrets
+
+        _register(client)
+        tokens = _login(client).json()
+        old_access = tokens["access_token"]
+        old_refresh = tokens["refresh_token"]
+
+        raw_token = secrets.token_hex(8)
+        token_hash = _sha256(raw_token)
+        ttl = settings.reset_token_expire_minutes * 60
+        user_id = client.get("/auth/me", headers=_auth_header(old_access)).json()[
+            "user_id"
+        ]
+        token_store.setex(f"pr:{token_hash}", ttl, user_id)
+
+        client.post(
+            "/auth/reset-password",
+            json={"token": raw_token, "new_password": "newpass12345"},
+        )
+
+        resp = client.post("/auth/refresh", json={"refresh_token": old_refresh})
+        assert resp.status_code == 401
+
+    def test_new_tokens_valid_after_reset_password(self, client, token_store):
+        from services.custom_auth_service import _sha256
+        from config import settings
+        import secrets
+
+        _register(client)
+        old_access = _login(client).json()["access_token"]
+
+        raw_token = secrets.token_hex(8)
+        token_hash = _sha256(raw_token)
+        ttl = settings.reset_token_expire_minutes * 60
+        user_id = client.get("/auth/me", headers=_auth_header(old_access)).json()[
+            "user_id"
+        ]
+        token_store.setex(f"pr:{token_hash}", ttl, user_id)
+
+        client.post(
+            "/auth/reset-password",
+            json={"token": raw_token, "new_password": "newpass12345"},
+        )
+
+        new_tokens = _login(client, password="newpass12345").json()
+        resp = client.get("/auth/me", headers=_auth_header(new_tokens["access_token"]))
+        assert resp.status_code == 200
+
+
+# ---------------------------------------------------------------------------
 # Rate Limiting
 # ---------------------------------------------------------------------------
+
 
 class TestRateLimiting:
     def test_login_rate_limit(self, client):
         # Use a unique IP so we don't pollute the rate limits of other tests
         headers = {"X-Forwarded-For": "192.168.1.100"}
-        
+
         # First 10 requests should process normally (might be 401s due to bad creds, but not 429)
         for _ in range(10):
-            resp = client.post("/auth/login", json={"email": "a@b.com", "password": "x"}, headers=headers)
+            resp = client.post(
+                "/auth/login",
+                json={"email": "a@b.com", "password": "x"},
+                headers=headers,
+            )
             assert resp.status_code != 429
-            
+
         # 11th request must hit the rate limit
-        resp = client.post("/auth/login", json={"email": "a@b.com", "password": "x"}, headers=headers)
+        resp = client.post(
+            "/auth/login", json={"email": "a@b.com", "password": "x"}, headers=headers
+        )
         assert resp.status_code == 429
         assert "Retry-After" in resp.headers
 
     def test_register_rate_limit(self, client):
         headers = {"X-Forwarded-For": "192.168.1.101"}
-        
+
         for _ in range(5):
-            resp = client.post("/auth/register", json={"email": "a@b.com", "password": "strongpass123"}, headers=headers)
+            resp = client.post(
+                "/auth/register",
+                json={"email": "a@b.com", "password": "strongpass123"},
+                headers=headers,
+            )
             assert resp.status_code != 429
 
-        resp = client.post("/auth/register", json={"email": "a@b.com", "password": "strongpass123"}, headers=headers)
+        resp = client.post(
+            "/auth/register",
+            json={"email": "a@b.com", "password": "strongpass123"},
+            headers=headers,
+        )
         assert resp.status_code == 429
         assert "Retry-After" in resp.headers
 
     def test_forgot_password_rate_limit(self, client):
         headers = {"X-Forwarded-For": "192.168.1.102"}
-        
+
         for _ in range(3):
-            resp = client.post("/auth/forgot-password", json={"email": USER_EMAIL}, headers=headers)
+            resp = client.post(
+                "/auth/forgot-password", json={"email": USER_EMAIL}, headers=headers
+            )
             assert resp.status_code != 429
 
-        resp = client.post("/auth/forgot-password", json={"email": USER_EMAIL}, headers=headers)
+        resp = client.post(
+            "/auth/forgot-password", json={"email": USER_EMAIL}, headers=headers
+        )
         assert resp.status_code == 429
         assert "Retry-After" in resp.headers
