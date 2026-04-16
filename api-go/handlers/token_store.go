@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"time"
 
@@ -13,6 +14,7 @@ type TokenStore interface {
 	Set(ctx context.Context, key, value string, ttl time.Duration) error
 	Get(ctx context.Context, key string) (string, error) // returns "", nil if key is missing
 	Delete(ctx context.Context, key string) error
+	Incr(ctx context.Context, key string) (int64, error)
 }
 
 // RedisTokenStore wraps a Redis client.
@@ -34,6 +36,10 @@ func (s *RedisTokenStore) Get(ctx context.Context, key string) (string, error) {
 
 func (s *RedisTokenStore) Delete(ctx context.Context, key string) error {
 	return s.client.Del(ctx, key).Err()
+}
+
+func (s *RedisTokenStore) Incr(ctx context.Context, key string) (int64, error) {
+	return s.client.Incr(ctx, key).Result()
 }
 
 // InMemoryTokenStore is a dev-only in-memory store with TTL support.
@@ -74,6 +80,18 @@ func (s *InMemoryTokenStore) Delete(_ context.Context, key string) error {
 	defer s.mu.Unlock()
 	delete(s.entries, key)
 	return nil
+}
+
+func (s *InMemoryTokenStore) Incr(_ context.Context, key string) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var cur int64
+	if e, ok := s.entries[key]; ok {
+		cur, _ = strconv.ParseInt(e.value, 10, 64)
+	}
+	cur++
+	s.entries[key] = memEntry{value: strconv.FormatInt(cur, 10), expiresAt: time.Now().Add(100 * 365 * 24 * time.Hour)}
+	return cur, nil
 }
 
 // NewTokenStore returns a RedisTokenStore if Redis is reachable, otherwise falls back to in-memory.

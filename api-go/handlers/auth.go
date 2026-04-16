@@ -26,6 +26,15 @@ import (
 //go:embed emails/password_reset.html
 var passwordResetTemplate string
 
+//go:embed emails/welcome_upon_signup.html
+var welcomeTemplate string
+
+//go:embed emails/password_reset_confirmation.html
+var passwordResetConfirmationTemplate string
+
+//go:embed emails/user_deleted.html
+var userDeletedTemplate string
+
 // AuthHandler handles all /auth endpoints.
 type AuthHandler struct {
 	Rows               bigtableRows
@@ -135,9 +144,10 @@ func normalizeEmail(email string) string {
 type authClaims struct {
 	jwt.RegisteredClaims
 	Type string `json:"type"`
+	Ver  int64  `json:"ver"`
 }
 
-func (h *AuthHandler) mintAccessToken(userID string) (string, error) {
+func (h *AuthHandler) mintAccessToken(userID string, ver int64) (string, error) {
 	jti := randomHex(16)
 	claims := authClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -147,12 +157,13 @@ func (h *AuthHandler) mintAccessToken(userID string) (string, error) {
 			ID:        jti,
 		},
 		Type: "access",
+		Ver:  ver,
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	return token.SignedString(h.AccessSecret)
 }
 
-func (h *AuthHandler) mintRefreshToken(ctx context.Context, userID string) (string, error) {
+func (h *AuthHandler) mintRefreshToken(ctx context.Context, userID string, ver int64) (string, error) {
 	jti := randomHex(16)
 	claims := authClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -162,6 +173,7 @@ func (h *AuthHandler) mintRefreshToken(ctx context.Context, userID string) (stri
 			ID:        jti,
 		},
 		Type: "refresh",
+		Ver:  ver,
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	raw, err := token.SignedString(h.RefreshSecret)
@@ -306,6 +318,10 @@ func (h *AuthHandler) RequireAuth(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "Invalid token subject")
 			return
 		}
+		if !h.checkVersion(r.Context(), uid, claims.Ver) {
+			writeError(w, http.StatusUnauthorized, "Token invalidated")
+			return
+		}
 		ctx := context.WithValue(r.Context(), userIDKey, uid)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -349,6 +365,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = sendWelcomeEmail(h.ResendAPIKey, h.FromEmail, req.Email)
 
 	writeJSON(w, http.StatusCreated, models.UserRead{
 		UserID:    userID,
@@ -421,6 +438,7 @@ func (h *AuthHandler) LoginGoogle(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		_ = sendWelcomeEmail(h.ResendAPIKey, h.FromEmail, email)
 	}
 
 	// Update picture URL on every Google login (re-write full row to work in local mode).
@@ -466,7 +484,8 @@ func (h *AuthHandler) Token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	accessToken, err := h.mintAccessToken(uid)
+	ver := h.getVersion(r.Context(), uid)
+	accessToken, err := h.mintAccessToken(uid, ver)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "Failed to issue token")
 		return
@@ -499,14 +518,18 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Revoke old token.
-	_ = h.Tokens.Delete(r.Context(), storeKey)
-
 	uid := claims.Subject
 	if uid == "" {
 		writeError(w, http.StatusUnauthorized, "Invalid token subject")
 		return
 	}
+	if !h.checkVersion(r.Context(), uid, claims.Ver) {
+		writeError(w, http.StatusUnauthorized, "Token invalidated")
+		return
+	}
+
+	// Revoke old token.
+	_ = h.Tokens.Delete(r.Context(), storeKey)
 
 	pair, err := h.mintTokenPair(r.Context(), uid)
 	if err != nil {
@@ -628,6 +651,8 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	h.incrementVersion(r.Context(), uid)
+	_ = sendPasswordResetConfirmationEmail(h.ResendAPIKey, h.FromEmail, email)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -763,6 +788,8 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = h.Tokens.Delete(r.Context(), storeKey)
+	h.incrementVersion(r.Context(), uid)
+	_ = sendPasswordResetConfirmationEmail(h.ResendAPIKey, h.FromEmail, email)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -783,17 +810,33 @@ func (h *AuthHandler) DeleteMe(w http.ResponseWriter, r *http.Request) {
 	emailKey := fmt.Sprintf("user_email#%s", email)
 	_ = h.Rows.DeleteRow(r.Context(), database.TableUsers, userKey)
 	_ = h.Rows.DeleteRow(r.Context(), database.TableUsers, emailKey)
+	_ = sendUserDeletedEmail(h.ResendAPIKey, h.FromEmail, email)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // --- Internal helpers ---
 
+func (h *AuthHandler) getVersion(ctx context.Context, userID string) int64 {
+	s, _ := h.Tokens.Get(ctx, "uv:"+userID)
+	v, _ := strconv.ParseInt(s, 10, 64)
+	return v
+}
+
+func (h *AuthHandler) checkVersion(ctx context.Context, userID string, ver int64) bool {
+	return h.getVersion(ctx, userID) == ver
+}
+
+func (h *AuthHandler) incrementVersion(ctx context.Context, userID string) {
+	_, _ = h.Tokens.Incr(ctx, "uv:"+userID)
+}
+
 func (h *AuthHandler) mintTokenPair(ctx context.Context, userID string) (models.TokenPair, error) {
-	access, err := h.mintAccessToken(userID)
+	ver := h.getVersion(ctx, userID)
+	access, err := h.mintAccessToken(userID, ver)
 	if err != nil {
 		return models.TokenPair{}, err
 	}
-	refresh, err := h.mintRefreshToken(ctx, userID)
+	refresh, err := h.mintRefreshToken(ctx, userID, ver)
 	if err != nil {
 		return models.TokenPair{}, err
 	}
@@ -853,30 +896,27 @@ func verifyRecaptcha(secretKey, token string) error {
 	return nil
 }
 
-func sendPasswordResetEmail(apiKey, fromEmail, toEmail, token string, expireMinutes int) error {
-	if apiKey == "" {
-		// No API key configured — print to stdout for local dev (mirrors Python behavior).
-		fmt.Printf("Password reset token for %s: %s\n", toEmail, token)
-		return nil
+func userNameFromEmail(email string) string {
+	if i := strings.Index(email, "@"); i > 0 {
+		return email[:i]
 	}
+	return email
+}
 
-	html := strings.ReplaceAll(passwordResetTemplate, "{{reset_token}}", token)
-	html = strings.ReplaceAll(html, "{{expire_minutes}}", strconv.Itoa(expireMinutes))
+func sendEmail(apiKey, fromEmail, toEmail, subject, html string) error {
 	body := map[string]interface{}{
 		"from":    fromEmail,
 		"to":      []string{toEmail},
-		"subject": "Reset Your Password",
+		"subject": subject,
 		"html":    html,
 	}
 	bodyBytes, _ := json.Marshal(body)
-
 	req, err := http.NewRequest("POST", "https://api.resend.com/emails", bytes.NewReader(bodyBytes))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
-
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
@@ -887,4 +927,42 @@ func sendPasswordResetEmail(apiKey, fromEmail, toEmail, token string, expireMinu
 		return fmt.Errorf("resend returned %d: %s", resp.StatusCode, string(respBody))
 	}
 	return nil
+}
+
+func sendWelcomeEmail(apiKey, fromEmail, toEmail string) error {
+	if apiKey == "" {
+		fmt.Printf("[WELCOME EMAIL to %s] No API key, skipping\n", toEmail)
+		return nil
+	}
+	html := strings.ReplaceAll(welcomeTemplate, "{{user_name}}", userNameFromEmail(toEmail))
+	return sendEmail(apiKey, fromEmail, toEmail, "Welcome to Orion", html)
+}
+
+func sendPasswordResetConfirmationEmail(apiKey, fromEmail, toEmail string) error {
+	if apiKey == "" {
+		fmt.Printf("[PASSWORD CHANGED EMAIL to %s] No API key, skipping\n", toEmail)
+		return nil
+	}
+	html := strings.ReplaceAll(passwordResetConfirmationTemplate, "{{user_name}}", userNameFromEmail(toEmail))
+	return sendEmail(apiKey, fromEmail, toEmail, "Your Password Was Changed", html)
+}
+
+func sendUserDeletedEmail(apiKey, fromEmail, toEmail string) error {
+	if apiKey == "" {
+		fmt.Printf("[ACCOUNT DELETED EMAIL to %s] No API key, skipping\n", toEmail)
+		return nil
+	}
+	html := strings.ReplaceAll(userDeletedTemplate, "{{user_name}}", userNameFromEmail(toEmail))
+	return sendEmail(apiKey, fromEmail, toEmail, "Your Orion Account Has Been Deleted", html)
+}
+
+func sendPasswordResetEmail(apiKey, fromEmail, toEmail, token string, expireMinutes int) error {
+	if apiKey == "" {
+		fmt.Printf("Password reset token for %s: %s\n", toEmail, token)
+		return nil
+	}
+	html := strings.ReplaceAll(passwordResetTemplate, "{{reset_token}}", token)
+	html = strings.ReplaceAll(html, "{{expire_minutes}}", strconv.Itoa(expireMinutes))
+	html = strings.ReplaceAll(html, "{{user_name}}", userNameFromEmail(toEmail))
+	return sendEmail(apiKey, fromEmail, toEmail, "Reset Your Password", html)
 }

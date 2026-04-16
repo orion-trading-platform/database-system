@@ -42,7 +42,9 @@ def client(token_store, reset_bigtable):
         return token_store
 
     app.dependency_overrides[_get_store] = override_get_store
-    app.dependency_overrides[get_auth_service] = lambda: CustomAuthService(store=token_store)
+    app.dependency_overrides[get_auth_service] = lambda: CustomAuthService(
+        store=token_store
+    )
 
     with TestClient(app) as test_client:
         yield test_client

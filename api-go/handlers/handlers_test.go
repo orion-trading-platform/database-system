@@ -1367,3 +1367,180 @@ func TestCreateOrder_InvalidJSON(t *testing.T) {
 		t.Errorf("expected 400 for invalid JSON, got %d", w.Code)
 	}
 }
+
+func TestTokenInvalidation(t *testing.T) {
+	type session struct {
+		h            *AuthHandler
+		uid          string
+		accessToken  string
+		refreshToken string
+	}
+
+	newSession := func(t *testing.T) session {
+		t.Helper()
+		db := newTestDB(t)
+		h := newTestAuthHandler(db)
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/register",
+			bytes.NewBufferString(`{"email":"user@example.com","password":"password123"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.Register(w, req)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("register: %d %s", w.Code, w.Body.String())
+		}
+		var ur models.UserRead
+		json.NewDecoder(w.Body).Decode(&ur)
+
+		req = httptest.NewRequest(http.MethodPost, "/auth/login",
+			bytes.NewBufferString(`{"email":"user@example.com","password":"password123"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w = httptest.NewRecorder()
+		h.Login(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("login: %d %s", w.Code, w.Body.String())
+		}
+		var pair models.TokenPair
+		json.NewDecoder(w.Body).Decode(&pair)
+
+		return session{h: h, uid: ur.UserID, accessToken: pair.AccessToken, refreshToken: pair.RefreshToken}
+	}
+
+	checkAccessToken := func(t *testing.T, h *AuthHandler, token string) int {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/auth/me", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.RequireAuth(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			rw.WriteHeader(http.StatusOK)
+		})).ServeHTTP(w, req)
+		return w.Code
+	}
+
+	t.Run("AccessTokenInvalidatedAfterChangePassword", func(t *testing.T) {
+		s := newSession(t)
+		req := httptest.NewRequest(http.MethodPost, "/auth/change-password",
+			bytes.NewBufferString(`{"current_password":"password123","new_password":"newpassword456"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), userIDKey, s.uid))
+		w := httptest.NewRecorder()
+		s.h.ChangePassword(w, req)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("change password: %d %s", w.Code, w.Body.String())
+		}
+		if code := checkAccessToken(t, s.h, s.accessToken); code != http.StatusUnauthorized {
+			t.Errorf("expected 401 for old access token, got %d", code)
+		}
+	})
+
+	t.Run("RefreshTokenInvalidatedAfterChangePassword", func(t *testing.T) {
+		s := newSession(t)
+		req := httptest.NewRequest(http.MethodPost, "/auth/change-password",
+			bytes.NewBufferString(`{"current_password":"password123","new_password":"newpassword456"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), userIDKey, s.uid))
+		w := httptest.NewRecorder()
+		s.h.ChangePassword(w, req)
+
+		refreshBody := fmt.Sprintf(`{"refresh_token":%q}`, s.refreshToken)
+		req = httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBufferString(refreshBody))
+		req.Header.Set("Content-Type", "application/json")
+		w = httptest.NewRecorder()
+		s.h.Refresh(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("expected 401 for old refresh token, got %d", w.Code)
+		}
+	})
+
+	t.Run("NewTokensValidAfterChangePassword", func(t *testing.T) {
+		s := newSession(t)
+		req := httptest.NewRequest(http.MethodPost, "/auth/change-password",
+			bytes.NewBufferString(`{"current_password":"password123","new_password":"newpassword456"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req = req.WithContext(context.WithValue(req.Context(), userIDKey, s.uid))
+		w := httptest.NewRecorder()
+		s.h.ChangePassword(w, req)
+
+		req = httptest.NewRequest(http.MethodPost, "/auth/login",
+			bytes.NewBufferString(`{"email":"user@example.com","password":"newpassword456"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w = httptest.NewRecorder()
+		s.h.Login(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("login with new password: %d %s", w.Code, w.Body.String())
+		}
+		var pair models.TokenPair
+		json.NewDecoder(w.Body).Decode(&pair)
+		if code := checkAccessToken(t, s.h, pair.AccessToken); code != http.StatusOK {
+			t.Errorf("expected 200 for new access token, got %d", code)
+		}
+	})
+
+	t.Run("AccessTokenInvalidatedAfterResetPassword", func(t *testing.T) {
+		s := newSession(t)
+		rawToken := "abcd1234deadbeef"
+		storeKey := fmt.Sprintf("pr:%s", sha256hex(rawToken))
+		_ = s.h.Tokens.Set(context.Background(), storeKey, s.uid, s.h.ResetExpiry)
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/reset-password",
+			bytes.NewBufferString(fmt.Sprintf(`{"token":%q,"new_password":"resetpassword456"}`, rawToken)))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.h.ResetPassword(w, req)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("reset password: %d %s", w.Code, w.Body.String())
+		}
+		if code := checkAccessToken(t, s.h, s.accessToken); code != http.StatusUnauthorized {
+			t.Errorf("expected 401 for old access token, got %d", code)
+		}
+	})
+
+	t.Run("RefreshTokenInvalidatedAfterResetPassword", func(t *testing.T) {
+		s := newSession(t)
+		rawToken := "abcd1234deadbeef"
+		storeKey := fmt.Sprintf("pr:%s", sha256hex(rawToken))
+		_ = s.h.Tokens.Set(context.Background(), storeKey, s.uid, s.h.ResetExpiry)
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/reset-password",
+			bytes.NewBufferString(fmt.Sprintf(`{"token":%q,"new_password":"resetpassword456"}`, rawToken)))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.h.ResetPassword(w, req)
+
+		refreshBody := fmt.Sprintf(`{"refresh_token":%q}`, s.refreshToken)
+		req = httptest.NewRequest(http.MethodPost, "/auth/refresh", bytes.NewBufferString(refreshBody))
+		req.Header.Set("Content-Type", "application/json")
+		w = httptest.NewRecorder()
+		s.h.Refresh(w, req)
+		if w.Code != http.StatusUnauthorized {
+			t.Errorf("expected 401 for old refresh token, got %d", w.Code)
+		}
+	})
+
+	t.Run("NewTokensValidAfterResetPassword", func(t *testing.T) {
+		s := newSession(t)
+		rawToken := "abcd1234deadbeef"
+		storeKey := fmt.Sprintf("pr:%s", sha256hex(rawToken))
+		_ = s.h.Tokens.Set(context.Background(), storeKey, s.uid, s.h.ResetExpiry)
+
+		req := httptest.NewRequest(http.MethodPost, "/auth/reset-password",
+			bytes.NewBufferString(fmt.Sprintf(`{"token":%q,"new_password":"resetpassword456"}`, rawToken)))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.h.ResetPassword(w, req)
+
+		req = httptest.NewRequest(http.MethodPost, "/auth/login",
+			bytes.NewBufferString(`{"email":"user@example.com","password":"resetpassword456"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w = httptest.NewRecorder()
+		s.h.Login(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("login after reset: %d %s", w.Code, w.Body.String())
+		}
+		var pair models.TokenPair
+		json.NewDecoder(w.Body).Decode(&pair)
+		if code := checkAccessToken(t, s.h, pair.AccessToken); code != http.StatusOK {
+			t.Errorf("expected 200 for new access token, got %d", code)
+		}
+	})
+}
