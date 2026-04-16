@@ -18,13 +18,13 @@ The old dedicated Bigtable **`Transactions`** table is **removed**. Those events
 | | |
 | --- | --- |
 | **`POST` / `GET` `/transactions`** | HTTP façade only: same URLs, JSON, and status codes as before the migration; those events are stored only in **`Ledger`**, not in a separate **`Transactions`** table. **`GET /transactions`** returns rows where **`source=transactions_api`**. |
-| **`/api/ledger/*`** | Same **`TABLE_LEDGER`**: summaries **`S#…`**, activity **`L#…`**, lookup **`I#…`**. Can list **all** activity, including rows created by **`POST /transactions`**. |
+| **`/api/ledger/*`** | Same **`TABLE_LEDGER`**: summaries **`S#…`**, activity **`L#…`**, lookup **`I#…`**. Can list **all** activity, including rows created by **`POST /transactions`**. History endpoint maps daily snapshots (where **`startDate == endDate`**). |
 
 **Backwards compatibility:** only storage moved; clients need no changes. Python and Go match validation (e.g. **422** for bad **`type`**, missing **`account_id`**, invalid **`limit`**). Schemas: **`api/models/schemas.py`**; checks in **`api/tests/test_bigtable_endpoints.py`** and **`api-go/handlers/handlers_test.go`**.
 
 ## Bigtable tables (reference)
 
-**`TABLE_*`** names live in **`database/bigtable.py`**: Users, Accounts, Tickers, Watchlists, MarketData, Snapshots, Orders, Holdings, **`Ledger`** (**`S#`** summaries, **`L#`** activity, **`I#`** indexes). There is no **`Transactions`** table—see [Transactions and Ledger](#transactions-and-ledger) above.
+**`TABLE_*`** names live in **`database/bigtable.py`**: Users, Accounts, Tickers, Watchlists, MarketData, Snapshots, Orders, Holdings, **`Ledger`** (**`S#`** summaries for ranges or **`startDate==endDate`** daily history, **`L#`** activity, **`I#`** indexes). There is no **`Transactions`** table—see [Transactions and Ledger](#transactions-and-ledger) above.
 
 ## API endpoints ↔ Bigtable
 
@@ -92,6 +92,7 @@ Auth uses **Argon2id** (m=65536, t=3, p=4, salt=16 B, hash=32 B, PHC string form
 | `GET /api/ledger/summary` | `Ledger` **`S#…`** for account + date range | — |
 | `GET /api/ledger/activity` | **`L#salt#account#`** scan up to **`MAX_ACTIVITY_SCAN_ROWS`**, filter + page in memory | — |
 | `GET /api/ledger/activity/{id}` | **`I#{id}`** then follow to primary **`L#…`** | — |
+| `GET /api/ledger/history` | **`S#salt#account#`** scan; filters for **`startDate == endDate`**; defaults to last 30 days; sorted chronologically | — |
 
 How **`/transactions`** and **`/api/ledger`** relate to **`Ledger`** is covered in [Transactions and Ledger](#transactions-and-ledger) (section above).
 
