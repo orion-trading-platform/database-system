@@ -31,6 +31,7 @@ async def create_transaction(data: TransactionCreate) -> TransactionRead:
         data.type,
         data.amount,
         data.transaction_id,
+        data.failure_reason,
     )
     return TransactionRead(
         account_id=data.account_id,
