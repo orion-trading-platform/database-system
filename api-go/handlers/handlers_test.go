@@ -1143,6 +1143,130 @@ func TestGetTransactions_MissingAccountID(t *testing.T) {
 	}
 }
 
+func TestCreateTransactionRejectedWithReason(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+
+	body := `{"account_id":"rej1","type":"REJECTED","amount":1000.0,"transaction_id":"rej-tx-1","failure_reason":"Insufficient funds"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+	var tx models.TransactionRead
+	json.NewDecoder(w.Body).Decode(&tx)
+	if tx.Type != "REJECTED" {
+		t.Errorf("type = %q, want REJECTED", tx.Type)
+	}
+}
+
+func TestCreateTransactionRejectedWithoutReason(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+
+	body := `{"account_id":"rej2","type":"REJECTED","amount":50.0,"transaction_id":"rej-tx-2"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 without failure_reason, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCreateTransactionRejectedBlankReason(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+
+	body := `{"account_id":"rej3","type":"REJECTED","amount":50.0,"transaction_id":"rej-tx-3","failure_reason":"   "}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for blank failure_reason, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCreateTransactionRejectedPersistsFailureReasonAndStatus(t *testing.T) {
+	lr, db := newLedgerTestRouter(t)
+	txH := &TransactionsHandler{Rows: db}
+
+	body := `{"account_id":"rej4","type":"REJECTED","amount":250.0,"transaction_id":"rej-tx-4","failure_reason":"Insufficient shares"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	txH.CreateTransaction(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	detailReq := httptest.NewRequest(http.MethodGet, "/api/ledger/activity/rej-tx-4", nil)
+	detailW := httptest.NewRecorder()
+	lr.ServeHTTP(detailW, detailReq)
+	if detailW.Code != http.StatusOK {
+		t.Fatalf("expected 200 on detail, got %d: %s", detailW.Code, detailW.Body.String())
+	}
+	var d models.ActivityDetail
+	if err := json.NewDecoder(detailW.Body).Decode(&d); err != nil {
+		t.Fatalf("decode detail: %v", err)
+	}
+	if d.Type != "REJECTED" {
+		t.Errorf("type = %q, want REJECTED", d.Type)
+	}
+	if d.Status != "REJECTED" {
+		t.Errorf("status = %q, want REJECTED", d.Status)
+	}
+	if d.FailureReason == nil || *d.FailureReason != "Insufficient shares" {
+		t.Errorf("failureReason = %v, want 'Insufficient shares'", d.FailureReason)
+	}
+}
+
+func TestCreateTransactionRejectedAppearsInGetTransactions(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+
+	body := `{"account_id":"rej5","type":"REJECTED","amount":500.0,"transaction_id":"rej-tx-5","failure_reason":"Insufficient funds"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/transactions?account_id=rej5", nil)
+	getW := httptest.NewRecorder()
+	h.GetTransactions(getW, getReq)
+	if getW.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", getW.Code)
+	}
+	var list models.TransactionList
+	json.NewDecoder(getW.Body).Decode(&list)
+	if list.Total != 1 || list.Transactions[0].Type != "REJECTED" {
+		t.Errorf("expected 1 REJECTED transaction, got %+v", list)
+	}
+}
+
+func TestCreateTransactionInvalidTypeStillRejected(t *testing.T) {
+	// Adding REJECTED should not loosen validation for unknown types.
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+	body := `{"account_id":"a","type":"REFUND","amount":1,"transaction_id":"x"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for REFUND, got %d", w.Code)
+	}
+}
+
 func seedSnapshot(t *testing.T, db *database.DB, symbol string, price, change float64) {
 	t.Helper()
 	key := fmt.Sprintf("snapshot#%s", symbol)
