@@ -332,3 +332,18 @@ class ActivityPage(BaseModel):
     page_size: int = Field(alias="pageSize")
     total_items: int = Field(alias="totalItems")
     total_pages: int = Field(alias="totalPages")
+
+
+class LedgerHistoryEntry(LedgerSummary):
+    """Ledger summary for a specific date (startDate == endDate)."""
+
+    date: str
+
+
+class LedgerHistory(BaseModel):
+    """Chronological list of daily ledger summaries."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    account_id: str = Field(alias="accountId")
+    history: list[LedgerHistoryEntry]

@@ -77,7 +77,7 @@ class TestTradingFlow:
 
     def test_market_data_to_snapshot_flow(self, client, sample_ticker_data):
         """Test flow: ingest market data -> update snapshot -> get top movers."""
-        #NOTE: no auth (are market data endpoints protected?)
+        # NOTE: no auth (are market data endpoints protected?)
 
         # 1. Ingest multiple ticks
         for price in [150.00, 151.50, 152.00]:
@@ -164,6 +164,7 @@ class TestTradingFlow:
         transactions = client.get(f"/transactions?account_id={account_id}")
         assert transactions.status_code == 200
         assert len(transactions.json()["transactions"]) == 2
+
 
 class TestSearchAndFilter:
     """Integration tests for search and filter functionality."""

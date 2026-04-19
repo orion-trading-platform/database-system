@@ -139,6 +139,22 @@ def seed_ledger(
             COL_ACCT_VAL: round(random.uniform(10000, 200000), 2),
             COL_BUYING: round(random.uniform(5000, 50000), 2),
         }
+        # Daily summaries for the last 30 days
+        for i in range(30):
+            day = (ref_time - timedelta(days=i)).strftime("%Y-%m-%d")
+            # Vary metrics slightly for a more realistic chart
+            day_metrics = {
+                COL_NET_PL: round(metrics[COL_NET_PL] + random.uniform(-100, 100), 2),
+                COL_REALIZED: metrics[COL_REALIZED],
+                COL_UNREALIZED: round(metrics[COL_UNREALIZED] + random.uniform(-50, 50), 2),
+                COL_CASH: metrics[COL_CASH],
+                COL_ACCT_VAL: round(metrics[COL_ACCT_VAL] + random.uniform(-500, 500), 2),
+                COL_BUYING: metrics[COL_BUYING],
+            }
+            s_key = summary_key(account_id, day, day)
+            bt.write_row(bt.TABLE_LEDGER, s_key, day_metrics)
+            summary_count += 1
+
         month_start, month_end = _month_bounds_utc(ref_time)
         week_start, week_end = _rolling_week_bounds_utc(ref_time)
         for start_date, end_date in (

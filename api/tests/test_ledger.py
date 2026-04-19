@@ -239,3 +239,46 @@ class TestLedgerActivity:
         d = r.json()
         assert d["totalItems"] == 1
         assert d["items"] == []
+
+
+class TestLedgerHistory:
+    def test_history_empty(self, client):
+        r = client.get(
+            "/api/ledger/history",
+            params={
+                "account_id": "empty_acc",
+                "startDate": "2025-01-01",
+                "endDate": "2025-01-31",
+            },
+        )
+        assert r.status_code == 200
+        d = r.json()
+        assert d["accountId"] == "empty_acc"
+        assert d["history"] == []
+
+    def test_history_chronological_sorting(self, client):
+        acc = "sort_acc"
+        # Write summaries out of order
+        _write_summary(acc, "2025-01-05", "2025-01-05", account_value=500.0)
+        _write_summary(acc, "2025-01-01", "2025-01-01", account_value=100.0)
+        _write_summary(acc, "2025-01-10", "2025-01-10", account_value=1000.0)
+        # Write a non-daily summary (should be ignored)
+        _write_summary(acc, "2025-01-01", "2025-01-10", account_value=9999.0)
+
+        r = client.get(
+            "/api/ledger/history",
+            params={
+                "account_id": acc,
+                "startDate": "2025-01-01",
+                "endDate": "2025-01-15",
+            },
+        )
+        assert r.status_code == 200
+        history = r.json()["history"]
+        assert len(history) == 3
+        assert history[0]["date"] == "2025-01-01"
+        assert history[0]["accountValue"] == 100.0
+        assert history[1]["date"] == "2025-01-05"
+        assert history[1]["accountValue"] == 500.0
+        assert history[2]["date"] == "2025-01-10"
+        assert history[2]["accountValue"] == 1000.0

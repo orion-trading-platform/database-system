@@ -90,6 +90,7 @@ func main() {
 			r.Get("/me/accounts", authH.GetMyAccounts)
 			r.Post("/change-password", authH.ChangePassword)
 			r.Post("/set-password", authH.SetPassword)
+			r.Delete("/me", authH.DeleteMe)
 		})
 	})
 
@@ -145,6 +146,7 @@ func main() {
 	ledgerH := &handlers.LedgerHandler{Svc: ledgerSvc}
 	r.Route("/api/ledger", func(r chi.Router) {
 		r.Get("/summary", ledgerH.GetSummary)
+		r.Get("/history", ledgerH.GetHistory)
 		r.Get("/activity", ledgerH.GetActivity)
 		r.Get("/activity/{id}", ledgerH.GetActivityByID)
 	})

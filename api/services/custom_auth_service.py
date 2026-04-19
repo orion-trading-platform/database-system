@@ -19,12 +19,18 @@ from database.bigtable import (
     create_row_key,
     decode_int,
     decode_string,
+    delete_row,
     read_row,
     write_row,
 )
 from database.redis import TokenStore
 from services.auth_service import AuthService, AuthUser, TokenPairResult
-from services.email_service import send_password_reset_email
+from services.email_service import (
+    send_password_reset_email,
+    send_welcome_email,
+    send_password_reset_confirmation_email,
+    send_user_deleted_email,
+)
 
 pwd_context = CryptContext(schemes=["argon2"], deprecated="auto")
 
@@ -59,23 +65,25 @@ def _data_to_auth_user(user_id: str, data: dict) -> AuthUser:
         user_id=user_id,
         email=decode_string(data.get("email", b"")),
         created_at=created_at,
-        has_password=bool(password_hash) and password_hash != "GOOGLE_OAUTH_NO_PASSWORD",
+        has_password=bool(password_hash)
+        and password_hash != "GOOGLE_OAUTH_NO_PASSWORD",
         profile_picture_url=picture_url,
     )
 
 
-def _mint_access(user_id: str) -> str:
+def _mint_access(user_id: str, ver: int = 0) -> str:
     payload = {
         "sub": user_id,
         "type": "access",
         "exp": _now() + ACCESS_TTL,
         "iat": _now(),
         "jti": uuid4().hex,
+        "ver": ver,
     }
     return jwt.encode(payload, ACCESS_SECRET, algorithm=ALGORITHM)
 
 
-def _mint_refresh(user_id: str) -> tuple[str, str, int]:
+def _mint_refresh(user_id: str, ver: int = 0) -> tuple[str, str, int]:
     jti = uuid4().hex
     exp = _now() + REFRESH_TTL
     ttl = int(REFRESH_TTL.total_seconds())
@@ -85,6 +93,7 @@ def _mint_refresh(user_id: str) -> tuple[str, str, int]:
         "exp": exp,
         "iat": _now(),
         "jti": jti,
+        "ver": ver,
     }
     token = jwt.encode(payload, REFRESH_SECRET, algorithm=ALGORITHM)
     return token, jti, ttl
@@ -112,9 +121,13 @@ def _decode_refresh(token: str) -> dict:
 
 def _validate_password(password: str) -> None:
     if not password or len(password) < 8:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be 8-128 characters")
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Password must be 8-128 characters"
+        )
     if len(password) > 128:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password must be 8-128 characters")
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Password must be 8-128 characters"
+        )
 
 
 class CustomAuthService(AuthService):
@@ -140,10 +153,18 @@ class CustomAuthService(AuthService):
         return read_row(TABLE_USERS, user_key)
 
     def _issue_tokens(self, user_id: str) -> TokenPairResult:
-        access = _mint_access(user_id)
-        refresh, jti, ttl = _mint_refresh(user_id)
+        ver = int(self._store.get(f"uv:{user_id}") or 0)
+        access = _mint_access(user_id, ver)
+        refresh, jti, ttl = _mint_refresh(user_id, ver)
         self._store.setex(f"rt:{jti}", ttl, _sha256(refresh))
         return TokenPairResult(access_token=access, refresh_token=refresh)
+
+    def _check_version(self, payload: dict) -> None:
+        user_id = payload["sub"]
+        token_ver = int(payload.get("ver", 0))
+        current_ver = int(self._store.get(f"uv:{user_id}") or 0)
+        if token_ver != current_ver:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Token invalidated")
 
     def register(self, email: str, password: str) -> AuthUser:
         email = _norm(email)
@@ -157,26 +178,37 @@ class CustomAuthService(AuthService):
         created_at = int(user_id)
 
         user_key = create_row_key("user", user_id)
-        write_row(TABLE_USERS, user_key, {
-            "email": email,
-            "password_hash": pwd_context.hash(password),
-            "created_at": created_at,
-        })
+        write_row(
+            TABLE_USERS,
+            user_key,
+            {
+                "email": email,
+                "password_hash": pwd_context.hash(password),
+                "created_at": created_at,
+            },
+        )
         write_row(TABLE_USERS, email_key, {"user_id": user_id})
+        send_welcome_email(email)
 
         return AuthUser(
             user_id=user_id,
             email=email,
-            created_at=datetime.fromtimestamp(created_at / 1_000_000, tz=UTC).isoformat(),
+            created_at=datetime.fromtimestamp(
+                created_at / 1_000_000, tz=UTC
+            ).isoformat(),
         )
 
     def login(self, email: str, password: str) -> TokenPairResult:
         result = self._user_by_email(_norm(email))
-        hash_to_verify = decode_string(result[1].get("password_hash", b"")) if result else DUMMY_HASH
+        hash_to_verify = (
+            decode_string(result[1].get("password_hash", b"")) if result else DUMMY_HASH
+        )
         password_valid = pwd_context.verify(password, hash_to_verify)
 
         if not result or not password_valid:
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect email or password")
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "Incorrect email or password"
+            )
         uid, _ = result
         return self._issue_tokens(uid)
 
@@ -192,7 +224,9 @@ class CustomAuthService(AuthService):
         info = resp.json()
         google_email = _norm(info.get("email", ""))
         if not google_email:
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google account has no email")
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "Google account has no email"
+            )
         picture_url = info.get("picture", "")
 
         result = self._user_by_email(google_email)
@@ -200,25 +234,34 @@ class CustomAuthService(AuthService):
             uid, data = result
             # Update picture URL on every Google login (re-write full row to work in local mode)
             user_key = create_row_key("user", uid)
-            write_row(TABLE_USERS, user_key, {
-                "email": decode_string(data.get("email", b"")),
-                "password_hash": decode_string(data.get("password_hash", b"")),
-                "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
-                "profile_picture_url": picture_url,
-            })
+            write_row(
+                TABLE_USERS,
+                user_key,
+                {
+                    "email": decode_string(data.get("email", b"")),
+                    "password_hash": decode_string(data.get("password_hash", b"")),
+                    "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
+                    "profile_picture_url": picture_url,
+                },
+            )
         else:
             user_id = str(int(time.time() * 1_000_000))
             created_at = int(user_id)
             user_key = create_row_key("user", user_id)
             email_key = f"user_email#{google_email}".encode()
-            write_row(TABLE_USERS, user_key, {
-                "email": google_email,
-                "password_hash": "GOOGLE_OAUTH_NO_PASSWORD",
-                "created_at": created_at,
-                "profile_picture_url": picture_url,
-            })
+            write_row(
+                TABLE_USERS,
+                user_key,
+                {
+                    "email": google_email,
+                    "password_hash": "GOOGLE_OAUTH_NO_PASSWORD",
+                    "created_at": created_at,
+                    "profile_picture_url": picture_url,
+                },
+            )
             write_row(TABLE_USERS, email_key, {"user_id": user_id})
             uid = user_id
+            send_welcome_email(google_email)
 
         return self._issue_tokens(uid)
 
@@ -231,8 +274,11 @@ class CustomAuthService(AuthService):
 
         stored = self._store.get(f"rt:{jti}")
         if not stored or stored != _sha256(refresh_token):
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh token revoked or expired")
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "Refresh token revoked or expired"
+            )
 
+        self._check_version(payload)
         self._store.delete(f"rt:{jti}")
         return self._issue_tokens(user_id)
 
@@ -244,49 +290,72 @@ class CustomAuthService(AuthService):
 
     def get_current_user(self, access_token: str) -> AuthUser:
         payload = _decode_access(access_token)
+        self._check_version(payload)
         uid = payload["sub"]
         data = self._user_by_id(uid)
         if not data:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
         return _data_to_auth_user(uid, data)
 
-    def change_password(self, access_token: str, current_password: str, new_password: str) -> None:
+    def change_password(
+        self, access_token: str, current_password: str, new_password: str
+    ) -> None:
         payload = _decode_access(access_token)
+        self._check_version(payload)
         uid = payload["sub"]
         data = self._user_by_id(uid)
         if not data:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
-        if not pwd_context.verify(current_password, decode_string(data.get("password_hash", b""))):
+        if not pwd_context.verify(
+            current_password, decode_string(data.get("password_hash", b""))
+        ):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect password")
         _validate_password(new_password)
+        email = decode_string(data.get("email", b""))
         user_key = create_row_key("user", uid)
-        write_row(TABLE_USERS, user_key, {
-            "email": decode_string(data.get("email", b"")),
-            "password_hash": pwd_context.hash(new_password),
-            "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
-        })
+        write_row(
+            TABLE_USERS,
+            user_key,
+            {
+                "email": email,
+                "password_hash": pwd_context.hash(new_password),
+                "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
+            },
+        )
+        self._store.incr(f"uv:{uid}")
+        send_password_reset_confirmation_email(email)
 
     def set_password(self, access_token: str, new_password: str) -> None:
         payload = _decode_access(access_token)
+        self._check_version(payload)
         uid = payload["sub"]
         data = self._user_by_id(uid)
         if not data:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
         current_hash = decode_string(data.get("password_hash", b""))
         if current_hash != "GOOGLE_OAUTH_NO_PASSWORD":
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Password already set, use change-password instead")
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Password already set, use change-password instead",
+            )
         _validate_password(new_password)
         user_key = create_row_key("user", uid)
-        write_row(TABLE_USERS, user_key, {
-            "email": decode_string(data.get("email", b"")),
-            "password_hash": pwd_context.hash(new_password),
-            "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
-        })
+        write_row(
+            TABLE_USERS,
+            user_key,
+            {
+                "email": decode_string(data.get("email", b"")),
+                "password_hash": pwd_context.hash(new_password),
+                "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
+            },
+        )
 
     def forgot_password(self, email: str) -> None:
         result = self._user_by_email(_norm(email))
         if not result:
-            print(f"[RESET DEBUG] Forgot password requested for unknown email: {_norm(email)}")
+            print(
+                f"[RESET DEBUG] Forgot password requested for unknown email: {_norm(email)}"
+            )
             return
         uid, _ = result
         raw_token = secrets.token_hex(8)
@@ -299,15 +368,38 @@ class CustomAuthService(AuthService):
         token_hash = _sha256(token)
         uid = self._store.get(f"pr:{token_hash}")
         if not uid:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired reset token")
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "Invalid or expired reset token"
+            )
         data = self._user_by_id(uid)
         if not data:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid reset token")
         _validate_password(new_password)
+        email = decode_string(data.get("email", b""))
         user_key = create_row_key("user", uid)
-        write_row(TABLE_USERS, user_key, {
-            "email": decode_string(data.get("email", b"")),
-            "password_hash": pwd_context.hash(new_password),
-            "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
-        })
+        write_row(
+            TABLE_USERS,
+            user_key,
+            {
+                "email": email,
+                "password_hash": pwd_context.hash(new_password),
+                "created_at": decode_int(data.get("created_at", b"\x00" * 8)),
+            },
+        )
         self._store.delete(f"pr:{token_hash}")
+        self._store.incr(f"uv:{uid}")
+        send_password_reset_confirmation_email(email)
+
+    def delete_user(self, access_token: str) -> None:
+        payload = _decode_access(access_token)
+        self._check_version(payload)
+        uid = payload["sub"]
+        data = self._user_by_id(uid)
+        if not data:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+        email = decode_string(data.get("email", b""))
+        user_key = create_row_key("user", uid)
+        email_key = f"user_email#{email}".encode()
+        delete_row(TABLE_USERS, user_key)
+        delete_row(TABLE_USERS, email_key)
+        send_user_deleted_email(email)

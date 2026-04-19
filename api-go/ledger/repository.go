@@ -22,6 +22,7 @@ type Store interface {
 	ListActivityRows(ctx context.Context, accountID string) ([]Row, error)
 	ResolveActivityPrimaryKey(ctx context.Context, activityID string) (string, error)
 	ReadActivityRow(ctx context.Context, primaryKey string) (map[string][]byte, error)
+	ListSummaryRows(ctx context.Context, accountID string) ([]Row, error)
 }
 
 // Repository implements Store using *database.DB.
@@ -66,4 +67,18 @@ func (r *Repository) ResolveActivityPrimaryKey(ctx context.Context, activityID s
 // ReadActivityRow loads one activity row by primary key.
 func (r *Repository) ReadActivityRow(ctx context.Context, primaryKey string) (map[string][]byte, error) {
 	return r.DB.ReadRow(ctx, database.TableLedger, primaryKey)
+}
+
+// ListSummaryRows scans all summary records for an account.
+func (r *Repository) ListSummaryRows(ctx context.Context, accountID string) ([]Row, error) {
+	prefix := fmt.Sprintf("S#%s#%s#", SaltPrefix(accountID), accountID)
+	raw, err := r.DB.PrefixScan(ctx, database.TableLedger, prefix, 1000) // History shouldn't exceed 1000 days usually
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Row, len(raw))
+	for i := range raw {
+		out[i] = Row{Key: raw[i].RowKey, Data: raw[i].Data}
+	}
+	return out, nil
 }

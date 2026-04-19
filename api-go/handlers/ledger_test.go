@@ -24,6 +24,7 @@ func newLedgerTestRouter(t *testing.T) (*chi.Mux, *database.DB) {
 	r := chi.NewRouter()
 	r.Route("/api/ledger", func(r chi.Router) {
 		r.Get("/summary", h.GetSummary)
+		r.Get("/history", h.GetHistory)
 		r.Get("/activity", h.GetActivity)
 		r.Get("/activity/{id}", h.GetActivityByID)
 	})
@@ -332,5 +333,62 @@ func TestLedger_GetActivity_InvalidPageUsesDefault(t *testing.T) {
 	json.NewDecoder(w.Body).Decode(&p)
 	if len(p.Items) != 1 || p.Items[0].ID != "one" {
 		t.Fatalf("page=0 should fall back to page 1, got %+v", p.Items)
+	}
+}
+
+func TestLedger_GetHistory_Empty(t *testing.T) {
+	r, _ := newLedgerTestRouter(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/ledger/history?account_id=empty&startDate=2025-01-01&endDate=2025-01-31", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	var h models.LedgerHistory
+	json.NewDecoder(w.Body).Decode(&h)
+	if h.AccountID != "empty" || len(h.History) != 0 {
+		t.Fatalf("expected empty history, got %+v", h)
+	}
+}
+
+func TestLedger_GetHistory_Chronological(t *testing.T) {
+	r, db := newLedgerTestRouter(t)
+	ctx := context.Background()
+	acc := "hsort"
+	// Out of order writes
+	_ = ledger.WriteMaterializedSummary(ctx, db, acc, "2025-01-05", "2025-01-05", models.LedgerSummary{AccountValue: 50})
+	_ = ledger.WriteMaterializedSummary(ctx, db, acc, "2025-01-01", "2025-01-01", models.LedgerSummary{AccountValue: 10})
+	_ = ledger.WriteMaterializedSummary(ctx, db, acc, "2025-01-10", "2025-01-10", models.LedgerSummary{AccountValue: 100})
+	// Range summary should be ignored
+	_ = ledger.WriteMaterializedSummary(ctx, db, acc, "2025-01-01", "2025-01-10", models.LedgerSummary{AccountValue: 999})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/ledger/history?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-15", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var h models.LedgerHistory
+	json.NewDecoder(w.Body).Decode(&h)
+	if len(h.History) != 3 {
+		t.Fatalf("expected 3 entries, got %d", len(h.History))
+	}
+	if h.History[0].Date != "2025-01-01" || h.History[2].Date != "2025-01-10" {
+		t.Fatalf("wrong sort or contents: %+v", h.History)
+	}
+}
+
+func TestLedger_GetHistory_Default30Days(t *testing.T) {
+	r, _ := newLedgerTestRouter(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/ledger/history?account_id=defacc", nil)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	var h models.LedgerHistory
+	json.NewDecoder(w.Body).Decode(&h)
+	if h.AccountID != "defacc" {
+		t.Fatalf("expected defacc, got %s", h.AccountID)
 	}
 }

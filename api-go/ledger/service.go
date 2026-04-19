@@ -186,3 +186,44 @@ func WriteActivityWithIndex(ctx context.Context, db *database.DB, accountID stri
 		ColPK: database.EncodeString(pk),
 	})
 }
+
+// GetHistory returns chronological daily summaries for an account.
+func (s *Service) GetHistory(ctx context.Context, accountID, startDate, endDate string) (models.LedgerHistory, error) {
+	rows, err := s.Store.ListSummaryRows(ctx, accountID)
+	if err != nil {
+		return models.LedgerHistory{}, err
+	}
+
+	history := make([]models.LedgerHistoryEntry, 0)
+	for _, row := range rows {
+		parts := strings.Split(row.Key, "#")
+		if len(parts) != 5 || parts[0] != "S" {
+			continue
+		}
+		sDate, eDate := parts[3], parts[4]
+		// Daily snapshots only
+		if sDate != eDate {
+			continue
+		}
+		// Bound filter
+		if (startDate != "" && sDate < startDate) || (endDate != "" && sDate > endDate) {
+			continue
+		}
+
+		summary := DecodeSummary(row.Data)
+		history = append(history, models.LedgerHistoryEntry{
+			LedgerSummary: summary,
+			Date:          sDate,
+		})
+	}
+
+	// Chronological sort
+	sort.Slice(history, func(i, j int) bool {
+		return history[i].Date < history[j].Date
+	})
+
+	return models.LedgerHistory{
+		AccountID: accountID,
+		History:   history,
+	}, nil
+}
