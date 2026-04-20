@@ -4,7 +4,8 @@ import time
 import uuid
 from decimal import Decimal
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi.security import OAuth2PasswordBearer
 
 from database.bigtable import (
     TABLE_ACCOUNTS,
@@ -12,11 +13,16 @@ from database.bigtable import (
     decode_float,
     decode_int,
     decode_string,
+    delete_row,
     read_row,
     write_row,
 )
 from ledger_shared import write_transaction_ledger_row
 from models.schemas import BalanceRead, BalanceUpdate, DepositRequest
+from services.auth_factory import get_auth_service
+from services.auth_service import AuthService
+
+_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 _MAX_DEPOSIT_RETRIES = 3
 
@@ -171,3 +177,25 @@ async def deposit(account_id: str, req: DepositRequest) -> BalanceRead:
         currency=currency,
         version=new_version,
     )
+
+
+@router.delete(
+    "/{account_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete account",
+    description="Delete a trading account. Only the account owner may delete it.",
+)
+async def delete_account(
+    account_id: str,
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+) -> Response:
+    user = svc.get_current_user(token)
+    account_key = create_row_key("account", account_id)
+    data = read_row(TABLE_ACCOUNTS, account_key)
+    if not data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
+    if decode_string(data.get("user_id", b"")) != user.user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your account")
+    delete_row(TABLE_ACCOUNTS, account_key)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

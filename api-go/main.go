@@ -99,6 +99,10 @@ func main() {
 	r.Get("/accounts/{account_id}/balance", accountsH.GetBalance)
 	r.Patch("/accounts/{account_id}/balance", accountsH.UpdateBalance)
 	r.Post("/accounts/{account_id}/deposit", accountsH.Deposit)
+	r.Group(func(r chi.Router) {
+		r.Use(authH.RequireAuth)
+		r.Delete("/accounts/{account_id}", accountsH.DeleteAccount)
+	})
 
 	// Tickers
 	tickersH := &handlers.TickersHandler{Rows: db}
