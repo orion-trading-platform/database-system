@@ -18,6 +18,7 @@ from database.bigtable import (
 from models.schemas import OrderCreate, OrderRead
 from orderdomain import (
     COL_ACCOUNT_ID,
+    COL_AVG_FILL_PRICE,
     COL_FILLED_QTY,
     COL_LIMIT_PRICE,
     COL_ORDER_TYPE,
@@ -60,6 +61,7 @@ def read_order_model(row_key: bytes, data: dict[str, bytes]) -> OrderRead:
     ts = int(key_parts[2]) if len(key_parts) >= 3 else 0
     st = key_parts[1] if len(key_parts) >= 2 else ""
     tkr = key_parts[0] if len(key_parts) >= 1 else ""
+    avg_fp_bytes = data.get(COL_AVG_FILL_PRICE)
     return OrderRead(
         ticker=tkr,
         status=st,
@@ -71,6 +73,7 @@ def read_order_model(row_key: bytes, data: dict[str, bytes]) -> OrderRead:
         quantity=decode_float(data.get(COL_QTY, b"\x00" * 8)),
         limit_price=decode_float(data.get(COL_LIMIT_PRICE, b"\x00" * 8)),
         filled_qty=decode_float(data.get(COL_FILLED_QTY, b"\x00" * 8)),
+        avg_fill_price=decode_float(avg_fp_bytes) if avg_fp_bytes is not None else None,
     )
 
 

@@ -15,6 +15,7 @@ from passlib.context import CryptContext
 
 from config import settings
 from database.bigtable import (
+    TABLE_ACCOUNTS,
     TABLE_USERS,
     create_row_key,
     decode_int,
@@ -188,6 +189,11 @@ class CustomAuthService(AuthService):
             },
         )
         write_row(TABLE_USERS, email_key, {"user_id": user_id})
+        write_row(
+            TABLE_ACCOUNTS,
+            create_row_key("account", user_id),
+            {"user_id": user_id, "balance": 0.0, "currency": "USD", "version": 0},
+        )
         send_welcome_email(email)
 
         return AuthUser(
@@ -260,6 +266,11 @@ class CustomAuthService(AuthService):
                 },
             )
             write_row(TABLE_USERS, email_key, {"user_id": user_id})
+            write_row(
+                TABLE_ACCOUNTS,
+                create_row_key("account", user_id),
+                {"user_id": user_id, "balance": 0.0, "currency": "USD", "version": 0},
+            )
             uid = user_id
             send_welcome_email(google_email)
 

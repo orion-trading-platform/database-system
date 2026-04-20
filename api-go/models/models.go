@@ -151,21 +151,23 @@ type OrderCreate struct {
 }
 
 type OrderRead struct {
-	Ticker     string  `json:"ticker"`
-	Status     string  `json:"status"`
-	Timestamp  int64   `json:"timestamp"`
-	UserID     string  `json:"user_id"`
-	AccountID  string  `json:"account_id"`
-	Side       string  `json:"side"`
-	OrderType  string  `json:"order_type"`
-	Quantity   float64 `json:"quantity"`
-	LimitPrice float64 `json:"limit_price"`
-	FilledQty  float64 `json:"filled_qty"`
+	Ticker       string   `json:"ticker"`
+	Status       string   `json:"status"`
+	Timestamp    int64    `json:"timestamp"`
+	UserID       string   `json:"user_id"`
+	AccountID    string   `json:"account_id"`
+	Side         string   `json:"side"`
+	OrderType    string   `json:"order_type"`
+	Quantity     float64  `json:"quantity"`
+	LimitPrice   float64  `json:"limit_price"`
+	FilledQty    float64  `json:"filled_qty"`
+	AvgFillPrice *float64 `json:"avg_fill_price"`
 }
 
 type OrderStatusPatch struct {
-	NewStatus string  `json:"new_status"`
-	FilledQty float64 `json:"filled_qty"`
+	NewStatus    string   `json:"new_status"`
+	FilledQty    float64  `json:"filled_qty"`
+	AvgFillPrice *float64 `json:"avg_fill_price"`
 }
 
 type ActiveOrdersList struct {

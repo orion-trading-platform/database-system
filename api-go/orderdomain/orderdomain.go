@@ -14,13 +14,14 @@ const OrderQtyEpsilon = 1e-9
 
 // Order cf_data column qualifiers.
 const (
-	ColUserID     = "u_id"
-	ColAccountID  = "acc_id"
-	ColSide       = "side"
-	ColOrderType  = "order_type"
-	ColQty        = "qty"
-	ColLimitPrice = "limit_price"
-	ColFilledQty  = "filled_qty"
+	ColUserID       = "u_id"
+	ColAccountID    = "acc_id"
+	ColSide         = "side"
+	ColOrderType    = "order_type"
+	ColQty          = "qty"
+	ColLimitPrice   = "limit_price"
+	ColFilledQty    = "filled_qty"
+	ColAvgFillPrice = "avg_fill_price"
 )
 
 const (
@@ -57,18 +58,19 @@ func OrderStatusPrefix(ticker, status string) string {
 
 // OrderCells holds decoded fields for writing one order row.
 type OrderCells struct {
-	UserID     string
-	AccountID  string
-	Side       string
-	OrderType  string
-	Qty        float64
-	LimitPrice float64
-	FilledQty  float64
+	UserID       string
+	AccountID    string
+	Side         string
+	OrderType    string
+	Qty          float64
+	LimitPrice   float64
+	FilledQty    float64
+	AvgFillPrice *float64
 }
 
 // RowWritePayload builds the qualifier map for Bigtable WriteRow on Orders.
 func RowWritePayload(o OrderCells) map[string]interface{} {
-	return map[string]interface{}{
+	payload := map[string]interface{}{
 		ColUserID:     o.UserID,
 		ColAccountID:  o.AccountID,
 		ColSide:       o.Side,
@@ -77,6 +79,10 @@ func RowWritePayload(o OrderCells) map[string]interface{} {
 		ColLimitPrice: o.LimitPrice,
 		ColFilledQty:  o.FilledQty,
 	}
+	if o.AvgFillPrice != nil {
+		payload[ColAvgFillPrice] = *o.AvgFillPrice
+	}
+	return payload
 }
 
 // ValidateOrderCreate checks create-order input before persistence.

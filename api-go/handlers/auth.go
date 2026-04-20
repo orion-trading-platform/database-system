@@ -282,6 +282,15 @@ func (h *AuthHandler) createUser(ctx context.Context, email, passwordHash string
 	}); err != nil {
 		return "", err
 	}
+	accountKey := database.CreateRowKey("account", userID)
+	if err := h.Rows.WriteRow(ctx, database.TableAccounts, accountKey, map[string]interface{}{
+		"user_id":  userID,
+		"balance":  float64(0),
+		"currency": "USD",
+		"version":  int64(0),
+	}); err != nil {
+		return "", err
+	}
 	return userID, nil
 }
 
