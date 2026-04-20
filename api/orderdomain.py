@@ -31,6 +31,7 @@ COL_ORDER_TYPE = "order_type"
 COL_QTY = "qty"
 COL_LIMIT_PRICE = "limit_price"
 COL_FILLED_QTY = "filled_qty"
+COL_AVG_FILL_PRICE = "avg_fill_price"
 
 ACTIVE_ORDER_STATUSES = frozenset({OrderStatus.PENDING, OrderStatus.PARTIALLY_FILLED})
 
@@ -113,8 +114,9 @@ def order_row_payload(
     quantity: float,
     limit_price: float,
     filled_qty: float,
+    avg_fill_price: float | None = None,
 ) -> dict[str, object]:
-    return {
+    payload: dict[str, object] = {
         COL_USER_ID: user_id,
         COL_ACCOUNT_ID: account_id,
         COL_SIDE: side,
@@ -123,3 +125,6 @@ def order_row_payload(
         COL_LIMIT_PRICE: limit_price,
         COL_FILLED_QTY: filled_qty,
     }
+    if avg_fill_price is not None:
+        payload[COL_AVG_FILL_PRICE] = avg_fill_price
+    return payload

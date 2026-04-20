@@ -143,14 +143,22 @@ func (h *OrdersHandler) PatchOrderStatus(w http.ResponseWriter, r *http.Request)
 	}
 
 	newKey := database.CreateRowKey(ticker, req.NewStatus, ts)
+	var avgFillPrice *float64
+	if req.AvgFillPrice != nil {
+		avgFillPrice = req.AvgFillPrice
+	} else if raw, ok := data[orderdomain.ColAvgFillPrice]; ok && len(raw) > 0 {
+		v := database.DecodeFloat(raw)
+		avgFillPrice = &v
+	}
 	writeData := orderdomain.RowWritePayload(orderdomain.OrderCells{
-		UserID:     database.DecodeString(data[orderdomain.ColUserID]),
-		AccountID:  database.DecodeString(data[orderdomain.ColAccountID]),
-		Side:       database.DecodeString(data[orderdomain.ColSide]),
-		OrderType:  database.DecodeString(data[orderdomain.ColOrderType]),
-		Qty:        qty,
-		LimitPrice: database.DecodeFloat(data[orderdomain.ColLimitPrice]),
-		FilledQty:  req.FilledQty,
+		UserID:       database.DecodeString(data[orderdomain.ColUserID]),
+		AccountID:    database.DecodeString(data[orderdomain.ColAccountID]),
+		Side:         database.DecodeString(data[orderdomain.ColSide]),
+		OrderType:    database.DecodeString(data[orderdomain.ColOrderType]),
+		Qty:          qty,
+		LimitPrice:   database.DecodeFloat(data[orderdomain.ColLimitPrice]),
+		FilledQty:    req.FilledQty,
+		AvgFillPrice: avgFillPrice,
 	})
 
 	if err := h.Repo.ReplaceRow(ctx, oldKey, newKey, writeData); err != nil {
