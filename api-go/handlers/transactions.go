@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"trading-platform-api-go/database"
@@ -20,7 +21,7 @@ type TransactionsHandler struct {
 
 func validTransactionAPITypes(typ string) bool {
 	switch typ {
-	case "TRADE", "DEPOSIT", "WITHDRAWAL":
+	case "TRADE", "DEPOSIT", "WITHDRAWAL", "REJECTED":
 		return true
 	default:
 		return false
@@ -34,7 +35,16 @@ func (h *TransactionsHandler) CreateTransaction(w http.ResponseWriter, r *http.R
 		return
 	}
 	if !validTransactionAPITypes(req.Type) {
-		writeError(w, http.StatusUnprocessableEntity, "type must be TRADE, DEPOSIT, or WITHDRAWAL")
+		writeError(w, http.StatusUnprocessableEntity, "type must be TRADE, DEPOSIT, WITHDRAWAL, or REJECTED")
+		return
+	}
+
+	failureReason := ""
+	if req.FailureReason != nil {
+		failureReason = strings.TrimSpace(*req.FailureReason)
+	}
+	if req.Type == "REJECTED" && failureReason == "" {
+		writeError(w, http.StatusUnprocessableEntity, "failure_reason is required when type=REJECTED")
 		return
 	}
 
@@ -43,14 +53,22 @@ func (h *TransactionsHandler) CreateTransaction(w http.ResponseWriter, r *http.R
 
 	pk := ledger.ActivityRowKey(req.AccountID, revTS, req.TransactionID)
 	tsISO := time.UnixMicro(timestamp).UTC().Format(time.RFC3339Nano)
-	err := h.Rows.WriteRow(r.Context(), database.TableLedger, pk, map[string]interface{}{
+	statusValue := "COMPLETED"
+	if req.Type == "REJECTED" {
+		statusValue = "REJECTED"
+	}
+	rowData := map[string]interface{}{
 		ledger.ColTimestamp: tsISO,
 		ledger.ColType:      req.Type,
 		ledger.ColAmount:    req.Amount,
 		ledger.ColFee:       0.0,
-		ledger.ColStatus:    "COMPLETED",
+		ledger.ColStatus:    statusValue,
 		ledger.ColSource:    ledger.TransactionsAPISource,
-	})
+	}
+	if failureReason != "" {
+		rowData[ledger.ColFailureReason] = failureReason
+	}
+	err := h.Rows.WriteRow(r.Context(), database.TableLedger, pk, rowData)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

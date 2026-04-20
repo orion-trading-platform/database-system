@@ -195,6 +195,7 @@ type TransactionCreate struct {
 	Type          string  `json:"type"`
 	Amount        float64 `json:"amount"`
 	TransactionID string  `json:"transaction_id"`
+	FailureReason *string `json:"failure_reason,omitempty"`
 }
 
 type TransactionRead struct {

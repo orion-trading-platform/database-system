@@ -5,13 +5,22 @@ import uuid
 import pytest
 
 
-def _tx(account_id: str = "acc1", tx_type: str = "DEPOSIT", amount: float = 100.0, tx_id: str | None = None):
-    return {
+def _tx(
+    account_id: str = "acc1",
+    tx_type: str = "DEPOSIT",
+    amount: float = 100.0,
+    tx_id: str | None = None,
+    failure_reason: str | None = None,
+):
+    body = {
         "account_id": account_id,
         "type": tx_type,
         "amount": amount,
         "transaction_id": tx_id or str(uuid.uuid4()),
     }
+    if failure_reason is not None:
+        body["failure_reason"] = failure_reason
+    return body
 
 
 class TestCreateTransaction:
@@ -119,3 +128,127 @@ class TestGetTransactions:
 
         response = client.get("/transactions?account_id=acc1&limit=2")
         assert len(response.json()["transactions"]) == 2
+
+
+class TestRejectedTransaction:
+    def test_create_rejected_returns_201(self, client):
+        response = client.post(
+            "/transactions",
+            json=_tx(
+                tx_type="REJECTED",
+                amount=1000.0,
+                failure_reason="Insufficient funds",
+            ),
+        )
+        assert response.status_code == 201
+
+    def test_rejected_response_echoes_type(self, client):
+        tid = str(uuid.uuid4())
+        response = client.post(
+            "/transactions",
+            json=_tx(
+                tx_type="REJECTED",
+                amount=500.0,
+                tx_id=tid,
+                failure_reason="Insufficient shares",
+            ),
+        )
+        data = response.json()
+        assert data["type"] == "REJECTED"
+        assert data["transaction_id"] == tid
+
+    def test_rejected_without_failure_reason_is_422(self, client):
+        response = client.post("/transactions", json=_tx(tx_type="REJECTED"))
+        assert response.status_code == 422
+
+    def test_rejected_with_blank_failure_reason_is_422(self, client):
+        response = client.post(
+            "/transactions",
+            json=_tx(tx_type="REJECTED", failure_reason="   "),
+        )
+        assert response.status_code == 422
+
+    def test_rejected_appears_in_get_transactions(self, client):
+        tid = str(uuid.uuid4())
+        client.post(
+            "/transactions",
+            json=_tx(
+                account_id="rej_acc",
+                tx_type="REJECTED",
+                amount=250.0,
+                tx_id=tid,
+                failure_reason="Insufficient funds",
+            ),
+        )
+        response = client.get("/transactions?account_id=rej_acc")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+        assert data["transactions"][0]["type"] == "REJECTED"
+        assert data["transactions"][0]["transaction_id"] == tid
+
+    def test_rejected_activity_detail_exposes_failure_reason(self, client):
+        tid = str(uuid.uuid4())
+        resp = client.post(
+            "/transactions",
+            json=_tx(
+                account_id="rej_acc2",
+                tx_type="REJECTED",
+                amount=1234.5,
+                tx_id=tid,
+                failure_reason="Insufficient funds",
+            ),
+        )
+        assert resp.status_code == 201
+
+        detail = client.get(f"/api/ledger/activity/{tid}")
+        assert detail.status_code == 200
+        d = detail.json()
+        assert d["id"] == tid
+        assert d["type"] == "REJECTED"
+        assert d["status"] == "REJECTED"
+        assert d["failureReason"] == "Insufficient funds"
+
+    def test_non_rejected_does_not_set_failure_reason(self, client):
+        tid = str(uuid.uuid4())
+        resp = client.post(
+            "/transactions",
+            json=_tx(
+                account_id="ok_acc",
+                tx_type="DEPOSIT",
+                amount=200.0,
+                tx_id=tid,
+            ),
+        )
+        assert resp.status_code == 201
+
+        detail = client.get(f"/api/ledger/activity/{tid}")
+        assert detail.status_code == 200
+        d = detail.json()
+        assert d["status"] == "COMPLETED"
+        assert d["failureReason"] is None
+
+    def test_failure_reason_stored_for_non_rejected_if_provided(self, client):
+        # failure_reason is optional on non-REJECTED types; if a caller sends one
+        # it is persisted so activity detail can surface it.
+        tid = str(uuid.uuid4())
+        resp = client.post(
+            "/transactions",
+            json=_tx(
+                account_id="edge_acc",
+                tx_type="TRADE",
+                amount=10.0,
+                tx_id=tid,
+                failure_reason="partial fill note",
+            ),
+        )
+        assert resp.status_code == 201
+
+        detail = client.get(f"/api/ledger/activity/{tid}")
+        assert detail.status_code == 200
+        assert detail.json()["failureReason"] == "partial fill note"
+
+    def test_invalid_type_still_rejected(self, client):
+        # Confirms adding REJECTED did not loosen validation for unknown types.
+        response = client.post("/transactions", json=_tx(tx_type="REFUND"))
+        assert response.status_code == 422

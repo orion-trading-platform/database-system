@@ -74,22 +74,23 @@ def write_transaction_ledger_row(
     tx_type: str,
     amount: float,
     transaction_id: str,
+    failure_reason: str | None = None,
 ) -> None:
     rev_ts = reverse_timestamp(timestamp_us)
     pk = activity_row_key(account_id, rev_ts, transaction_id)
     ts_iso = datetime.fromtimestamp(timestamp_us / 1_000_000, tz=UTC).isoformat()
-    write_row(
-        TABLE_LEDGER,
-        pk,
-        {
-            COL_TS: ts_iso,
-            COL_LEDGER_TYPE: tx_type,
-            COL_AMOUNT: amount,
-            COL_FEE: 0.0,
-            COL_STATUS: "COMPLETED",
-            COL_SOURCE: TRANSACTIONS_API_SOURCE,
-        },
-    )
+    status = "REJECTED" if tx_type == "REJECTED" else "COMPLETED"
+    row: dict[str, str | float] = {
+        COL_TS: ts_iso,
+        COL_LEDGER_TYPE: tx_type,
+        COL_AMOUNT: amount,
+        COL_FEE: 0.0,
+        COL_STATUS: status,
+        COL_SOURCE: TRANSACTIONS_API_SOURCE,
+    }
+    if failure_reason:
+        row[COL_FAILURE] = failure_reason
+    write_row(TABLE_LEDGER, pk, row)
     write_row(
         TABLE_LEDGER,
         index_key(transaction_id),

@@ -3,7 +3,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 
 class UserCreate(BaseModel):
@@ -69,6 +69,12 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     token: str
     new_password: str = Field(min_length=8)
+
+
+class DepositRequest(BaseModel):
+    """Schema for depositing funds into an account."""
+
+    amount: Decimal = Field(..., gt=0, description="Amount to deposit (must be positive)")
 
 
 class BalanceUpdate(BaseModel):
@@ -251,9 +257,22 @@ class TransactionCreate(BaseModel):
     """Schema for creating a transaction."""
 
     account_id: str
-    type: str = Field(..., pattern="^(TRADE|DEPOSIT|WITHDRAWAL)$")
+    type: str = Field(..., pattern="^(TRADE|DEPOSIT|WITHDRAWAL|REJECTED)$")
     amount: float
     transaction_id: str = Field(..., description="Unique transaction ID for auditing")
+    failure_reason: str | None = Field(
+        None,
+        description=(
+            'Reason for a rejected order, e.g. "Insufficient funds". '
+            "Required when type=REJECTED; ignored otherwise."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _require_failure_reason_when_rejected(self) -> "TransactionCreate":
+        if self.type == "REJECTED" and not (self.failure_reason or "").strip():
+            raise ValueError("failure_reason is required when type=REJECTED")
+        return self
 
 
 class TransactionRead(BaseModel):

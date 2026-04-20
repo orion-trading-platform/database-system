@@ -1,5 +1,7 @@
 """Accounts API endpoints (Bigtable)."""
 
+import time
+import uuid
 from decimal import Decimal
 
 from fastapi import APIRouter, HTTPException, status
@@ -13,7 +15,10 @@ from database.bigtable import (
     read_row,
     write_row,
 )
-from models.schemas import BalanceRead, BalanceUpdate
+from ledger_shared import write_transaction_ledger_row
+from models.schemas import BalanceRead, BalanceUpdate, DepositRequest
+
+_MAX_DEPOSIT_RETRIES = 3
 
 router = APIRouter(prefix="/accounts", tags=["Accounts"])
 
@@ -95,6 +100,69 @@ async def update_balance(account_id: str, update: BalanceUpdate) -> BalanceRead:
             "version": new_version,
             "user_id": decode_string(data.get("user_id", b"")),
         },
+    )
+
+    return BalanceRead(
+        account_id=account_id,
+        balance=Decimal(str(new_balance)),
+        currency=currency,
+        version=new_version,
+    )
+
+
+@router.post(
+    "/{account_id}/deposit",
+    response_model=BalanceRead,
+    summary="Deposit funds",
+    description=(
+        "Add funds to an account. Optimistic locking is handled internally with retries, "
+        "so no version field is required. The deposit is recorded in the ledger."
+    ),
+)
+async def deposit(account_id: str, req: DepositRequest) -> BalanceRead:
+    account_key = create_row_key("account", account_id)
+
+    for attempt in range(_MAX_DEPOSIT_RETRIES):
+        data = read_row(TABLE_ACCOUNTS, account_key)
+        if not data:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Account not found",
+            )
+
+        current_version = decode_int(data.get("version", b"\x00" * 8))
+        current_balance = decode_float(data.get("balance", b"\x00" * 8))
+        currency = decode_string(data.get("currency", b"USD"))
+        new_balance = current_balance + float(req.amount)
+        new_version = current_version + 1
+
+        write_row(
+            TABLE_ACCOUNTS,
+            account_key,
+            {
+                "balance": new_balance,
+                "currency": currency,
+                "version": new_version,
+                "user_id": decode_string(data.get("user_id", b"")),
+            },
+        )
+
+        written = read_row(TABLE_ACCOUNTS, account_key)
+        if written and decode_int(written.get("version", b"\x00" * 8)) == new_version:
+            break
+
+        if attempt == _MAX_DEPOSIT_RETRIES - 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Could not complete deposit due to concurrent modification",
+            )
+
+    write_transaction_ledger_row(
+        account_id,
+        int(time.time() * 1_000_000),
+        "DEPOSIT",
+        float(req.amount),
+        str(uuid.uuid4()),
     )
 
     return BalanceRead(
