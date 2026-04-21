@@ -5,6 +5,8 @@ InMemoryTokenStore, regardless of the AUTH_PROVIDER env var. This ensures
 tests never hit real Bigtable or Redis.
 """
 
+from unittest.mock import patch
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -18,6 +20,15 @@ from database.redis import InMemoryTokenStore
 from services.auth_factory import get_auth_service, _get_store
 from services.custom_auth_service import CustomAuthService
 from main import app  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def mock_email_service():
+    """Suppress all outbound email calls so tests never hit Resend."""
+    with patch("services.custom_auth_service.send_welcome_email"), \
+         patch("services.custom_auth_service.send_password_reset_email"), \
+         patch("services.custom_auth_service.send_password_reset_confirmation_email"):
+        yield
 
 
 @pytest.fixture(autouse=True)
