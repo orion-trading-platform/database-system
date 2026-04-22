@@ -41,7 +41,7 @@ func main() {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "*")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 			if r.Method == "OPTIONS" {
 				w.WriteHeader(http.StatusOK)
 				return
@@ -99,6 +99,10 @@ func main() {
 	r.Get("/accounts/{account_id}/balance", accountsH.GetBalance)
 	r.Patch("/accounts/{account_id}/balance", accountsH.UpdateBalance)
 	r.Post("/accounts/{account_id}/deposit", accountsH.Deposit)
+	r.Group(func(r chi.Router) {
+		r.Use(authH.RequireAuth)
+		r.Delete("/accounts/{account_id}", accountsH.DeleteAccount)
+	})
 
 	// Tickers
 	tickersH := &handlers.TickersHandler{Rows: db}

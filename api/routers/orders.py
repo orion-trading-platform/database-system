@@ -9,6 +9,7 @@ from database.bigtable import create_row_key, decode_float, decode_string, parse
 from models.schemas import ActiveOrdersList, OrderCreate, OrderRead, OrderStatusPatch
 from orderdomain import (
     COL_ACCOUNT_ID,
+    COL_AVG_FILL_PRICE,
     COL_FILLED_QTY,
     COL_LIMIT_PRICE,
     COL_ORDER_TYPE,
@@ -119,6 +120,7 @@ async def patch_order_status(
     if err:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err)
     new_key = create_row_key(ticker, body.new_status, timestamp)
+    existing_avg = data.get(COL_AVG_FILL_PRICE)
     payload = order_row_payload(
         user_id=decode_string(data.get(COL_USER_ID, b"")),
         account_id=decode_string(data.get(COL_ACCOUNT_ID, b"")),
@@ -127,6 +129,7 @@ async def patch_order_status(
         quantity=qty,
         limit_price=decode_float(data.get(COL_LIMIT_PRICE, b"\x00" * 8)),
         filled_qty=body.filled_qty,
+        avg_fill_price=body.avg_fill_price if body.avg_fill_price is not None else (decode_float(existing_avg) if existing_avg is not None else None),
     )
     repo.replace_row(old_key, new_key, payload)
     read_back = repo.read(new_key)

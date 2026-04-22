@@ -203,3 +203,33 @@ func (h *AccountsHandler) Deposit(w http.ResponseWriter, r *http.Request) {
 		Version:   newVersion,
 	})
 }
+
+// DeleteAccount handles DELETE /accounts/{account_id} (requires auth via RequireAuth middleware).
+func (h *AccountsHandler) DeleteAccount(w http.ResponseWriter, r *http.Request) {
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	accountID := r.PathValue("account_id")
+	ctx := r.Context()
+	key := database.CreateRowKey("account", accountID)
+	data, err := h.Rows.ReadRow(ctx, database.TableAccounts, key)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if data == nil {
+		writeError(w, http.StatusNotFound, "Account not found")
+		return
+	}
+	if database.DecodeString(data["user_id"]) != userID {
+		writeError(w, http.StatusForbidden, "Not your account")
+		return
+	}
+	if err := h.Rows.DeleteRow(ctx, database.TableAccounts, key); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

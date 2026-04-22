@@ -214,6 +214,7 @@ class OrderRead(BaseModel):
     quantity: float
     limit_price: float
     filled_qty: float
+    avg_fill_price: float | None = None
 
 
 class OrderStatusPatch(BaseModel):
@@ -221,6 +222,7 @@ class OrderStatusPatch(BaseModel):
 
     new_status: str = Field(..., pattern="^(PARTIALLY_FILLED|FILLED)$")
     filled_qty: float = Field(..., gt=0)
+    avg_fill_price: float | None = None
 
 
 class ActiveOrdersList(BaseModel):
