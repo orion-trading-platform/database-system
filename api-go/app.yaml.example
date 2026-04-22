@@ -17,3 +17,4 @@ env_variables:
 
   RESEND_API_KEY: PLACEHOLDER_not_configured
   RECAPTCHA_SECRET_KEY: PLACEHOLDER_not_configured
+  SERVICE_AUTH_KEY: CHANGE_ME
