@@ -21,12 +21,6 @@ type AccountsHandler struct {
 
 // GetBalance handles GET /accounts/{account_id}/balance
 func (h *AccountsHandler) GetBalance(w http.ResponseWriter, r *http.Request) {
-	userID, ok := UserIDFromCtx(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-
 	accID := r.PathValue("account_id")
 	if accID == "" {
 		writeError(w, http.StatusBadRequest, "Invalid account ID")
@@ -43,9 +37,17 @@ func (h *AccountsHandler) GetBalance(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Account not found")
 		return
 	}
-	if database.DecodeString(data["user_id"]) != userID {
-		writeError(w, http.StatusForbidden, "Not your account")
-		return
+
+	if !IsServiceAuth(r.Context()) {
+		userID, ok := UserIDFromCtx(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "Unauthorized")
+			return
+		}
+		if database.DecodeString(data["user_id"]) != userID {
+			writeError(w, http.StatusForbidden, "Not your account")
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusOK, models.BalanceRead{

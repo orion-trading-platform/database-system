@@ -14,6 +14,7 @@ from database.bigtable import (
     read_row,
     write_row,
 )
+from dependencies import require_auth_or_service_key
 from models.schemas import HoldingRead, HoldingUpdate, PortfolioRead
 from services.auth_factory import get_auth_service
 from services.auth_service import AuthService
@@ -110,25 +111,26 @@ async def update_holding(acc_id: str, data: HoldingUpdate) -> HoldingRead:
 async def get_holding(
     acc_id: str,
     ticker: str,
-    token: str = Depends(_oauth2_scheme),
-    svc: AuthService = Depends(get_auth_service),
+    caller_user_id: str | None = Depends(require_auth_or_service_key),
 ) -> HoldingRead:
     """Get a specific holding."""
-    user = svc.get_current_user(token)
-    acc_data = read_row(TABLE_ACCOUNTS, create_row_key("account", acc_id))
-    if acc_data is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
-        )
-    if decode_string(acc_data.get("user_id", b"")) != user.user_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Not your account"
-        )
+    if caller_user_id is not None:
+        acc_data = read_row(TABLE_ACCOUNTS, create_row_key("account", acc_id))
+        if acc_data is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Account not found",
+            )
+        if decode_string(acc_data.get("user_id", b"")) != caller_user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not your account",
+            )
+
     row_key = create_row_key(acc_id, ticker)
     data = read_row(TABLE_HOLDINGS, row_key)
 
     if data is None:
-        # Return zero holding if not found
         return HoldingRead(ticker=ticker, quantity=0.0, cost_basis=0.0)
 
     return HoldingRead(

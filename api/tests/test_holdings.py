@@ -25,7 +25,9 @@ class TestGetHoldings:
         assert len(data["holdings"]) == 1
         assert data["holdings"][0]["ticker"] == "AAPL"
 
-    def test_portfolio_multiple_holdings(self, authed_client, registered_user, seed_account):
+    def test_portfolio_multiple_holdings(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("acc2", uid)
         for ticker in ["AAPL", "TSLA", "GOOG"]:
@@ -37,7 +39,9 @@ class TestGetHoldings:
         assert response.status_code == 200
         assert len(response.json()["holdings"]) == 3
 
-    def test_portfolio_isolation_between_accounts(self, authed_client, registered_user, seed_account):
+    def test_portfolio_isolation_between_accounts(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("acc_a", uid)
         seed_account("acc_b", uid)
@@ -113,7 +117,9 @@ class TestGetSingleHolding:
         assert data["quantity"] == 7.5
         assert data["cost_basis"] == 200.0
 
-    def test_get_holding_not_found_returns_zero(self, authed_client, registered_user, seed_account):
+    def test_get_holding_not_found_returns_zero(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("acc_x", uid)
         response = authed_client.get("/holdings/acc_x/MSFT")

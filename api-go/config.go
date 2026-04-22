@@ -24,6 +24,7 @@ type Config struct {
 	ResetPasswordURL         string
 	FromEmail                string
 	RecaptchaSecretKey       string
+	ServiceAuthKey           string
 }
 
 // LoadConfig reads configuration from environment variables.
@@ -48,6 +49,7 @@ func LoadConfig() *Config {
 		ResendAPIKey:       getEnv("RESEND_API_KEY", ""),
 		FromEmail:          getEnv("FROM_EMAIL", "noreply@example.com"),
 		RecaptchaSecretKey: getEnv("RECAPTCHA_SECRET_KEY", ""),
+		ServiceAuthKey:     getEnv("SERVICE_AUTH_KEY", ""),
 	}
 	return cfg
 }

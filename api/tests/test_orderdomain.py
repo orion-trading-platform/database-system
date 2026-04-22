@@ -1,6 +1,5 @@
 """Unit tests for orderdomain.py (focusing on logic only)"""
 
-
 from orderdomain import (
     ACTIVE_ORDER_STATUSES,
     ORDER_QTY_EPS,

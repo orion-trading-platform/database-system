@@ -95,12 +95,16 @@ func main() {
 	})
 
 	// Accounts
+	serviceOrUser := authH.RequireAuthOrServiceKey(cfg.ServiceAuthKey)
 	accountsH := &handlers.AccountsHandler{Rows: db}
-	r.Patch("/accounts/{account_id}/balance", accountsH.UpdateBalance) // internal: trading engine
-	r.Post("/accounts/{account_id}/deposit", accountsH.Deposit)        // internal: deposit flow
+	r.Patch("/accounts/{account_id}/balance", accountsH.UpdateBalance)  // internal: trading engine
+	r.Post("/accounts/{account_id}/deposit", accountsH.Deposit)         // internal: deposit flow
+	r.Group(func(r chi.Router) {
+		r.Use(serviceOrUser)
+		r.Get("/accounts/{account_id}/balance", accountsH.GetBalance)
+	})
 	r.Group(func(r chi.Router) {
 		r.Use(authH.RequireAuth)
-		r.Get("/accounts/{account_id}/balance", accountsH.GetBalance)
 		r.Delete("/accounts/{account_id}", accountsH.DeleteAccount)
 	})
 
@@ -133,7 +137,7 @@ func main() {
 	r.Get("/orders/active", ordersH.GetActiveOrders)                    // internal: trading engine
 	r.Patch("/orders/{ticker}/{timestamp}/status", ordersH.PatchOrderStatus) // internal: trading engine
 	r.Group(func(r chi.Router) {
-		r.Use(authH.RequireAuth)
+		r.Use(serviceOrUser)
 		r.Post("/orders", ordersH.CreateOrder)
 		r.Get("/orders/{ticker}/{timestamp}", ordersH.GetOrder)
 		r.Delete("/orders/{ticker}/{timestamp}", ordersH.DeleteOrder)
@@ -141,11 +145,14 @@ func main() {
 
 	// Holdings
 	holdingsH := &handlers.HoldingsHandler{Rows: db}
-	r.Put("/holdings/{acc_id}", holdingsH.UpdateHolding) // internal: trading engine
+	r.Put("/holdings/{acc_id}", holdingsH.UpdateHolding)          // internal: trading engine
+	r.Group(func(r chi.Router) {
+		r.Use(serviceOrUser)
+		r.Get("/holdings/{acc_id}/{ticker}", holdingsH.GetHolding)
+	})
 	r.Group(func(r chi.Router) {
 		r.Use(authH.RequireAuth)
 		r.Get("/holdings/{acc_id}", holdingsH.GetHoldings)
-		r.Get("/holdings/{acc_id}/{ticker}", holdingsH.GetHolding)
 	})
 
 	// Transactions

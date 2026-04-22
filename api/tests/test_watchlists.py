@@ -61,7 +61,9 @@ class TestAddToWatchlist:
         headers = {"Authorization": f"Bearer {token}"}
         _seed_ticker("AAPL")
 
-        response = client.post(f"/watchlists/{uid}", json={"ticker": "AAPL"}, headers=headers)
+        response = client.post(
+            f"/watchlists/{uid}", json={"ticker": "AAPL"}, headers=headers
+        )
         assert response.status_code == 201
 
     def test_add_ticker_response_fields(self, client, auth_service):
@@ -69,7 +71,9 @@ class TestAddToWatchlist:
         headers = {"Authorization": f"Bearer {token}"}
         _seed_ticker("AAPL")
 
-        response = client.post(f"/watchlists/{uid}", json={"ticker": "AAPL"}, headers=headers)
+        response = client.post(
+            f"/watchlists/{uid}", json={"ticker": "AAPL"}, headers=headers
+        )
         data = response.json()
         assert data["ticker"] == "AAPL"
         assert "id" in data
@@ -80,13 +84,17 @@ class TestAddToWatchlist:
         headers = {"Authorization": f"Bearer {token}"}
         _seed_ticker("AAPL")
         # Adding to a different user's watchlist returns 403 (IDOR)
-        response = client.post("/watchlists/99999999999999999999", json={"ticker": "AAPL"}, headers=headers)
+        response = client.post(
+            "/watchlists/99999999999999999999", json={"ticker": "AAPL"}, headers=headers
+        )
         assert response.status_code == 403
 
     def test_add_ticker_not_found(self, client, auth_service):
         uid, token = _register_user(auth_service)
         headers = {"Authorization": f"Bearer {token}"}
-        response = client.post(f"/watchlists/{uid}", json={"ticker": "NOTREAL"}, headers=headers)
+        response = client.post(
+            f"/watchlists/{uid}", json={"ticker": "NOTREAL"}, headers=headers
+        )
         assert response.status_code == 404
 
     def test_add_duplicate_ticker_returns_409(self, client, auth_service):
@@ -95,7 +103,9 @@ class TestAddToWatchlist:
         _seed_ticker("AAPL")
 
         client.post(f"/watchlists/{uid}", json={"ticker": "AAPL"}, headers=headers)
-        response = client.post(f"/watchlists/{uid}", json={"ticker": "AAPL"}, headers=headers)
+        response = client.post(
+            f"/watchlists/{uid}", json={"ticker": "AAPL"}, headers=headers
+        )
         assert response.status_code == 409
 
     def test_add_multiple_tickers(self, client, auth_service):

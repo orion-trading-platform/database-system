@@ -67,7 +67,9 @@ def _write_activity(account_id: str, activity_id: str, ts_iso: str, **cols) -> N
 
 
 class TestLedgerSummary:
-    def test_summary_zeros_when_missing(self, authed_client, registered_user, seed_account):
+    def test_summary_zeros_when_missing(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("nope", uid)
         r = authed_client.get(
@@ -83,7 +85,9 @@ class TestLedgerSummary:
         assert d["netPL"] == 0.0
         assert d["buyingPower"] == 0.0
 
-    def test_summary_materialized_row(self, authed_client, registered_user, seed_account):
+    def test_summary_materialized_row(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("acc1", uid)
         _write_summary(
@@ -197,7 +201,9 @@ class TestLedgerActivity:
         )
         assert r.status_code == 400
 
-    def test_activity_invalid_end_date(self, authed_client, registered_user, seed_account):
+    def test_activity_invalid_end_date(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("a", uid)
         r = authed_client.get(
@@ -220,7 +226,9 @@ class TestLedgerActivity:
         r = authed_client.get("/api/ledger/activity/orphan")
         assert r.status_code == 404
 
-    def test_activity_default_sort_newest_first(self, authed_client, registered_user, seed_account):
+    def test_activity_default_sort_newest_first(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("srt", uid)
         _write_activity(
@@ -243,7 +251,9 @@ class TestLedgerActivity:
         assert items[0]["id"] == "newer"
         assert items[1]["id"] == "older"
 
-    def test_activity_page_beyond_last(self, authed_client, registered_user, seed_account):
+    def test_activity_page_beyond_last(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("pg", uid)
         _write_activity(
@@ -282,7 +292,9 @@ class TestLedgerHistory:
         assert d["accountId"] == "empty_acc"
         assert d["history"] == []
 
-    def test_history_chronological_sorting(self, authed_client, registered_user, seed_account):
+    def test_history_chronological_sorting(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         acc = "sort_acc"
         seed_account(acc, uid)

@@ -4,7 +4,6 @@ import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.security import OAuth2PasswordBearer
 
 from database.bigtable import create_row_key, decode_float, decode_string, parse_row_key
 from models.schemas import ActiveOrdersList, OrderCreate, OrderRead, OrderStatusPatch
@@ -21,15 +20,12 @@ from orderdomain import (
     order_row_payload,
     patch_transition_error,
 )
+from dependencies import require_auth_or_service_key
 from repositories.order_repository import (
     BigtableOrdersRepository,
     get_orders_repository,
     read_order_model,
 )
-from services.auth_factory import get_auth_service
-from services.auth_service import AuthService
-
-_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
@@ -57,11 +53,9 @@ def _clamp_limit(limit: int) -> int:
 async def create_order(
     data: OrderCreate,
     repo: OrdersRepoDep,
-    token: str = Depends(_oauth2_scheme),
-    svc: AuthService = Depends(get_auth_service),
+    caller_user_id: str | None = Depends(require_auth_or_service_key),
 ) -> OrderRead:
-    user = svc.get_current_user(token)
-    if data.user_id != user.user_id:
+    if caller_user_id is not None and data.user_id != caller_user_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
     timestamp = int(time.time() * 1000000)
     repo.insert_pending(data, timestamp)
@@ -168,8 +162,7 @@ async def get_order(
     ticker: str,
     timestamp: int,
     repo: OrdersRepoDep,
-    token: str = Depends(_oauth2_scheme),
-    svc: AuthService = Depends(get_auth_service),
+    caller_user_id: str | None = Depends(require_auth_or_service_key),
 ) -> OrderRead:
     if ticker == "" or timestamp <= 0:
         raise HTTPException(
@@ -177,14 +170,16 @@ async def get_order(
             detail="ticker and timestamp are required",
         )
 
-    user = svc.get_current_user(token)
     row_key, data = repo.resolve_pending_or_partial(ticker, timestamp)
     if row_key is None or data is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found",
         )
-    if decode_string(data.get(COL_USER_ID, b"")) != user.user_id:
+    if (
+        caller_user_id is not None
+        and decode_string(data.get(COL_USER_ID, b"")) != caller_user_id
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Not your order"
         )
@@ -202,8 +197,7 @@ async def delete_order(
     ticker: str,
     timestamp: int,
     repo: OrdersRepoDep,
-    token: str = Depends(_oauth2_scheme),
-    svc: AuthService = Depends(get_auth_service),
+    caller_user_id: str | None = Depends(require_auth_or_service_key),
 ) -> None:
     if ticker == "" or timestamp <= 0:
         raise HTTPException(
@@ -211,14 +205,16 @@ async def delete_order(
             detail="ticker and timestamp are required",
         )
 
-    user = svc.get_current_user(token)
     row_key, data = repo.resolve_pending_or_partial(ticker, timestamp)
     if row_key is None or data is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found",
         )
-    if decode_string(data.get(COL_USER_ID, b"")) != user.user_id:
+    if (
+        caller_user_id is not None
+        and decode_string(data.get(COL_USER_ID, b"")) != caller_user_id
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Not your order"
         )

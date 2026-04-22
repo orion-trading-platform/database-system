@@ -93,28 +93,29 @@ func (h *HoldingsHandler) UpdateHolding(w http.ResponseWriter, r *http.Request) 
 
 // GetHolding handles GET /holdings/{acc_id}/{ticker}
 func (h *HoldingsHandler) GetHolding(w http.ResponseWriter, r *http.Request) {
-	userID, ok := UserIDFromCtx(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-
 	accID := r.PathValue("acc_id")
 	ticker := r.PathValue("ticker")
 
-	accKey := database.CreateRowKey("account", accID)
-	accData, err := h.Rows.ReadRow(r.Context(), database.TableAccounts, accKey)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if accData == nil {
-		writeError(w, http.StatusNotFound, "Account not found")
-		return
-	}
-	if database.DecodeString(accData["user_id"]) != userID {
-		writeError(w, http.StatusForbidden, "Not your account")
-		return
+	if !IsServiceAuth(r.Context()) {
+		userID, ok := UserIDFromCtx(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "Unauthorized")
+			return
+		}
+		accKey := database.CreateRowKey("account", accID)
+		accData, err := h.Rows.ReadRow(r.Context(), database.TableAccounts, accKey)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if accData == nil {
+			writeError(w, http.StatusNotFound, "Account not found")
+			return
+		}
+		if database.DecodeString(accData["user_id"]) != userID {
+			writeError(w, http.StatusForbidden, "Not your account")
+			return
+		}
 	}
 
 	rowKey := database.CreateRowKey(accID, ticker)

@@ -113,7 +113,9 @@ class TestTradingFlow:
         assert snapshots.status_code == 200
         assert len(snapshots.json()["snapshots"]) >= 1
 
-    def test_portfolio_management_flow(self, authed_client, registered_user, seed_account):
+    def test_portfolio_management_flow(
+        self, authed_client, registered_user, seed_account
+    ):
         """Test flow: deposit -> trade -> check holdings -> view transactions."""
         uid, _ = registered_user
         account_id = "TEST_ACC_001"

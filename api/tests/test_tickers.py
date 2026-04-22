@@ -1,6 +1,5 @@
 """Tests for /tickers HTTP endpoints."""
 
-
 from database import bigtable as bt
 
 

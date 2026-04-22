@@ -73,7 +73,9 @@ class TestCreateTransaction:
 
 
 class TestGetTransactions:
-    def test_empty_returns_empty_list(self, authed_client, registered_user, seed_account):
+    def test_empty_returns_empty_list(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("acc1", uid)
         response = authed_client.get("/transactions?account_id=acc1")
@@ -87,7 +89,9 @@ class TestGetTransactions:
         response = authed_client.get("/transactions")
         assert response.status_code == 422
 
-    def test_returns_created_transaction(self, authed_client, registered_user, seed_account):
+    def test_returns_created_transaction(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("acc1", uid)
         tid = str(uuid.uuid4())
@@ -103,7 +107,9 @@ class TestGetTransactions:
         uid, _ = registered_user
         seed_account("acc1", uid)
         for _ in range(3):
-            authed_client.post("/transactions", json=_tx(account_id="acc1", tx_type="DEPOSIT"))
+            authed_client.post(
+                "/transactions", json=_tx(account_id="acc1", tx_type="DEPOSIT")
+            )
         response = authed_client.get("/transactions?account_id=acc1")
         assert response.json()["total"] == 3
 
@@ -116,7 +122,9 @@ class TestGetTransactions:
         assert response.json()["total"] == 1
         assert response.json()["transactions"][0]["account_id"] == "acc_a"
 
-    def test_deduplication_by_transaction_id(self, authed_client, registered_user, seed_account):
+    def test_deduplication_by_transaction_id(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("acc1", uid)
         tid = str(uuid.uuid4())
@@ -181,7 +189,9 @@ class TestRejectedTransaction:
         )
         assert response.status_code == 422
 
-    def test_rejected_appears_in_get_transactions(self, authed_client, registered_user, seed_account):
+    def test_rejected_appears_in_get_transactions(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("rej_acc", uid)
         tid = str(uuid.uuid4())
@@ -202,7 +212,9 @@ class TestRejectedTransaction:
         assert data["transactions"][0]["type"] == "REJECTED"
         assert data["transactions"][0]["transaction_id"] == tid
 
-    def test_rejected_activity_detail_exposes_failure_reason(self, authed_client, registered_user, seed_account):
+    def test_rejected_activity_detail_exposes_failure_reason(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("rej_acc2", uid)
         tid = str(uuid.uuid4())
@@ -226,7 +238,9 @@ class TestRejectedTransaction:
         assert d["status"] == "REJECTED"
         assert d["failureReason"] == "Insufficient funds"
 
-    def test_non_rejected_does_not_set_failure_reason(self, authed_client, registered_user, seed_account):
+    def test_non_rejected_does_not_set_failure_reason(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("ok_acc", uid)
         tid = str(uuid.uuid4())
@@ -247,7 +261,9 @@ class TestRejectedTransaction:
         assert d["status"] == "COMPLETED"
         assert d["failureReason"] is None
 
-    def test_failure_reason_stored_for_non_rejected_if_provided(self, authed_client, registered_user, seed_account):
+    def test_failure_reason_stored_for_non_rejected_if_provided(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("edge_acc", uid)
         tid = str(uuid.uuid4())

@@ -317,7 +317,9 @@ class TestHoldingsEndpoints:
         assert data["ticker"] == "AAPL"
         assert data["quantity"] == 50.0
 
-    def test_get_nonexistent_holding(self, authed_client, registered_user, seed_account):
+    def test_get_nonexistent_holding(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("ACC999", uid)
         response = authed_client.get("/holdings/ACC999/UNKNOWN")
@@ -328,7 +330,9 @@ class TestHoldingsEndpoints:
 
 
 class TestTransactionEndpoints:
-    def test_transactions_http_contract_post_and_get_shapes(self, authed_client, registered_user, seed_account):
+    def test_transactions_http_contract_post_and_get_shapes(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("COMPAT", uid)
         post = authed_client.post(
@@ -372,7 +376,9 @@ class TestTransactionEndpoints:
         }
         assert item["transaction_id"] == "compat-tx-1"
 
-    def test_transactions_get_limit_query_backward_compatible(self, authed_client, registered_user, seed_account):
+    def test_transactions_get_limit_query_backward_compatible(
+        self, authed_client, registered_user, seed_account
+    ):
         uid, _ = registered_user
         seed_account("LIMACC", uid)
         for i in range(5):
@@ -455,7 +461,9 @@ class TestTransactionEndpoints:
         assert data["account_id"] == "ACC123"
         assert len(data["transactions"]) == 3
 
-    def test_post_transactions_unified_with_ledger(self, authed_client, registered_user, seed_account):
+    def test_post_transactions_unified_with_ledger(
+        self, authed_client, registered_user, seed_account
+    ):
         from datetime import datetime, timezone
 
         uid, _ = registered_user

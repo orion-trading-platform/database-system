@@ -1,7 +1,6 @@
 """Tests for /market-data HTTP endpoints."""
 
 
-
 class TestCreateTick:
     def test_create_tick_returns_201(self, client):
         response = client.post(

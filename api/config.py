@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     # Backwards-compatible single JWT secret (optional)
     jwt_secret_key: str | None = None
 
+    # Service-to-service authentication key (used by internal callers like the trading engine)
+    service_auth_key: str = ""
+
     # Auth provider: "custom" (default; self-hosted JWT + Argon2)
     # As we're on NoSQL, Supabase has been removed.
     auth_provider: str = "custom"

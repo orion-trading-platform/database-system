@@ -38,7 +38,9 @@ class TestCreateOrder:
 
     def test_create_sell_order(self, authed_client, registered_user):
         uid, _ = registered_user
-        response = authed_client.post("/orders", json=_make_order_payload(side="SELL", user_id=uid))
+        response = authed_client.post(
+            "/orders", json=_make_order_payload(side="SELL", user_id=uid)
+        )
         assert response.status_code == 201
         assert response.json()["side"] == "SELL"
 
@@ -53,27 +55,41 @@ class TestCreateOrder:
 
     def test_create_order_invalid_side(self, authed_client, registered_user):
         uid, _ = registered_user
-        response = authed_client.post("/orders", json=_make_order_payload(side="HOLD", user_id=uid))
+        response = authed_client.post(
+            "/orders", json=_make_order_payload(side="HOLD", user_id=uid)
+        )
         assert response.status_code == 422
 
     def test_create_order_invalid_order_type(self, authed_client, registered_user):
         uid, _ = registered_user
-        response = authed_client.post("/orders", json=_make_order_payload(order_type="STOP", user_id=uid))
+        response = authed_client.post(
+            "/orders", json=_make_order_payload(order_type="STOP", user_id=uid)
+        )
         assert response.status_code == 422
 
     def test_create_order_zero_quantity_rejected(self, authed_client, registered_user):
         uid, _ = registered_user
-        response = authed_client.post("/orders", json=_make_order_payload(quantity=0.0, user_id=uid))
+        response = authed_client.post(
+            "/orders", json=_make_order_payload(quantity=0.0, user_id=uid)
+        )
         assert response.status_code == 422
 
-    def test_create_order_negative_quantity_rejected(self, authed_client, registered_user):
+    def test_create_order_negative_quantity_rejected(
+        self, authed_client, registered_user
+    ):
         uid, _ = registered_user
-        response = authed_client.post("/orders", json=_make_order_payload(quantity=-5.0, user_id=uid))
+        response = authed_client.post(
+            "/orders", json=_make_order_payload(quantity=-5.0, user_id=uid)
+        )
         assert response.status_code == 422
 
-    def test_create_order_negative_limit_price_rejected(self, authed_client, registered_user):
+    def test_create_order_negative_limit_price_rejected(
+        self, authed_client, registered_user
+    ):
         uid, _ = registered_user
-        response = authed_client.post("/orders", json=_make_order_payload(limit_price=-1.0, user_id=uid))
+        response = authed_client.post(
+            "/orders", json=_make_order_payload(limit_price=-1.0, user_id=uid)
+        )
         assert response.status_code == 422
 
 
@@ -82,7 +98,9 @@ class TestGetActiveOrders:
 
     def test_active_orders_after_create(self, authed_client, registered_user):
         uid, _ = registered_user
-        authed_client.post("/orders", json=_make_order_payload(ticker=self._TICKER, user_id=uid))
+        authed_client.post(
+            "/orders", json=_make_order_payload(ticker=self._TICKER, user_id=uid)
+        )
         response = authed_client.get(f"/orders/active?ticker={self._TICKER}")
         assert response.status_code == 200
         data = response.json()
@@ -91,8 +109,12 @@ class TestGetActiveOrders:
 
     def test_active_orders_filter_by_ticker(self, authed_client, registered_user):
         uid, _ = registered_user
-        authed_client.post("/orders", json=_make_order_payload(ticker=self._TICKER, user_id=uid))
-        authed_client.post("/orders", json=_make_order_payload(ticker="ZXTST2", user_id=uid))
+        authed_client.post(
+            "/orders", json=_make_order_payload(ticker=self._TICKER, user_id=uid)
+        )
+        authed_client.post(
+            "/orders", json=_make_order_payload(ticker="ZXTST2", user_id=uid)
+        )
 
         response = authed_client.get(f"/orders/active?ticker={self._TICKER}")
         assert response.status_code == 200
@@ -119,7 +141,9 @@ class TestGetActiveOrders:
 class TestGetOrder:
     def test_get_order_by_ticker_and_timestamp(self, authed_client, registered_user):
         uid, _ = registered_user
-        create_resp = authed_client.post("/orders", json=_make_order_payload(user_id=uid))
+        create_resp = authed_client.post(
+            "/orders", json=_make_order_payload(user_id=uid)
+        )
         ts = create_resp.json()["timestamp"]
 
         response = authed_client.get(f"/orders/AAPL/{ts}")
@@ -136,7 +160,9 @@ class TestGetOrder:
 class TestPatchOrderStatus:
     def test_pending_to_partially_filled(self, authed_client, registered_user):
         uid, _ = registered_user
-        create_resp = authed_client.post("/orders", json=_make_order_payload(user_id=uid))
+        create_resp = authed_client.post(
+            "/orders", json=_make_order_payload(user_id=uid)
+        )
         ts = create_resp.json()["timestamp"]
 
         response = authed_client.patch(
@@ -150,7 +176,9 @@ class TestPatchOrderStatus:
 
     def test_pending_to_filled(self, authed_client, registered_user):
         uid, _ = registered_user
-        create_resp = authed_client.post("/orders", json=_make_order_payload(user_id=uid))
+        create_resp = authed_client.post(
+            "/orders", json=_make_order_payload(user_id=uid)
+        )
         ts = create_resp.json()["timestamp"]
 
         response = authed_client.patch(
@@ -162,7 +190,9 @@ class TestPatchOrderStatus:
 
     def test_partial_to_filled(self, authed_client, registered_user):
         uid, _ = registered_user
-        create_resp = authed_client.post("/orders", json=_make_order_payload(user_id=uid))
+        create_resp = authed_client.post(
+            "/orders", json=_make_order_payload(user_id=uid)
+        )
         ts = create_resp.json()["timestamp"]
 
         authed_client.patch(
@@ -183,9 +213,13 @@ class TestPatchOrderStatus:
         )
         assert response.status_code == 404
 
-    def test_invalid_transition_filled_qty_exceeds_quantity(self, authed_client, registered_user):
+    def test_invalid_transition_filled_qty_exceeds_quantity(
+        self, authed_client, registered_user
+    ):
         uid, _ = registered_user
-        create_resp = authed_client.post("/orders", json=_make_order_payload(user_id=uid))
+        create_resp = authed_client.post(
+            "/orders", json=_make_order_payload(user_id=uid)
+        )
         ts = create_resp.json()["timestamp"]
 
         response = authed_client.patch(
@@ -194,9 +228,13 @@ class TestPatchOrderStatus:
         )
         assert response.status_code == 400
 
-    def test_invalid_transition_wrong_filled_qty_for_filled(self, authed_client, registered_user):
+    def test_invalid_transition_wrong_filled_qty_for_filled(
+        self, authed_client, registered_user
+    ):
         uid, _ = registered_user
-        create_resp = authed_client.post("/orders", json=_make_order_payload(user_id=uid))
+        create_resp = authed_client.post(
+            "/orders", json=_make_order_payload(user_id=uid)
+        )
         ts = create_resp.json()["timestamp"]
 
         response = authed_client.patch(
@@ -227,7 +265,10 @@ class TestDeleteOrder:
         ts = create_resp.json()["timestamp"]
 
         authed_client.delete(f"/orders/{self._TICKER}/{ts}")
-        assert authed_client.get(f"/orders/active?ticker={self._TICKER}").json()["total"] == 0
+        assert (
+            authed_client.get(f"/orders/active?ticker={self._TICKER}").json()["total"]
+            == 0
+        )
 
     def test_delete_order_not_found(self, authed_client):
         response = authed_client.delete("/orders/AAPL/999999999999")
