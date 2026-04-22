@@ -1,0 +1,19 @@
+runtime: go125
+service: api-go-fg32
+service_account: s26-comp413-dbinfra@rice-comp-539-spring-2022.iam.gserviceaccount.com
+
+env_variables:
+  USE_LOCAL_DB: "false"
+  BIGTABLE_PROJECT_ID: rice-comp-539-spring-2022
+  BIGTABLE_INSTANCE_ID: shared-instance-id
+  FROM_EMAIL: noreply@send.oriontrading.pro
+  RESET_PASSWORD_URL: https://example.com/reset-password
+
+  ACCESS_SECRET_KEY: CHANGE_ME
+  REFRESH_SECRET_KEY: CHANGE_ME
+  ACCESS_TOKEN_EXPIRE_MINUTES: "15"
+  REFRESH_TOKEN_EXPIRE_DAYS: "30"
+  RESET_TOKEN_EXPIRE_MINUTES: "30"
+
+  RESEND_API_KEY: PLACEHOLDER_not_configured
+  RECAPTCHA_SECRET_KEY: PLACEHOLDER_not_configured

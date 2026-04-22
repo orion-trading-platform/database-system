@@ -155,6 +155,7 @@ activemq-data/
 # Environments
 .env
 .envrc
+api-go/app.yaml
 .venv
 env/
 venv/
