@@ -82,6 +82,29 @@ func UserIDFromCtx(ctx context.Context) (string, bool) {
 	return v, ok
 }
 
+const svcAuthKey ctxKey = 1
+
+// IsServiceAuth reports whether the request was authenticated via the service API key.
+func IsServiceAuth(ctx context.Context) bool {
+	v, _ := ctx.Value(svcAuthKey).(bool)
+	return v
+}
+
+// RequireAuthOrServiceKey returns middleware that accepts either a valid Bearer JWT
+// or an X-Service-Key header matching key.
+func (h *AuthHandler) RequireAuthOrServiceKey(key string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if key != "" && r.Header.Get("X-Service-Key") == key {
+				ctx := context.WithValue(r.Context(), svcAuthKey, true)
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+			h.RequireAuth(next).ServeHTTP(w, r)
+		})
+	}
+}
+
 // --- Argon2id helpers ---
 
 func encodeArgon2Hash(salt, hash []byte) string {

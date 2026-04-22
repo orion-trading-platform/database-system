@@ -9,7 +9,11 @@ def _seed_ticker(symbol: str):
     bt.write_row(
         bt.TABLE_TICKERS,
         f"ticker#{symbol}".encode(),
-        {"company_name": f"{symbol} Corp.", "sector": "Technology", "is_active": "True"},
+        {
+            "company_name": f"{symbol} Corp.",
+            "sector": "Technology",
+            "is_active": "True",
+        },
     )
 
 
@@ -43,7 +47,11 @@ class TestGetSnapshots:
     def test_sorted_by_daily_change_descending_by_default(self, client):
         response = client.get("/snapshots?sort_by_change=true")
         snapshots = response.json()["snapshots"]
-        changes = [float(s["daily_change_pct"]) for s in snapshots if s["daily_change_pct"] is not None]
+        changes = [
+            float(s["daily_change_pct"])
+            for s in snapshots
+            if s["daily_change_pct"] is not None
+        ]
         assert changes == sorted(changes, reverse=True)
 
     def test_sorted_alphabetically_when_sort_by_change_false(self, client):
@@ -68,7 +76,8 @@ class TestGetSnapshots:
 
         response = client.get("/snapshots")
         snap = next(
-            (s for s in response.json()["snapshots"] if s["ticker_symbol"] == "ZLUPD"), None
+            (s for s in response.json()["snapshots"] if s["ticker_symbol"] == "ZLUPD"),
+            None,
         )
         assert snap is not None
         assert snap["last_updated"] is not None
@@ -79,7 +88,11 @@ class TestUpdateSnapshot:
         _seed_ticker("AAPL")
         response = client.put(
             "/snapshots",
-            json={"ticker_symbol": "AAPL", "price": "175.50", "daily_change_pct": "1.25"},
+            json={
+                "ticker_symbol": "AAPL",
+                "price": "175.50",
+                "daily_change_pct": "1.25",
+            },
         )
         assert response.status_code == 200
         data = response.json()
@@ -116,7 +129,11 @@ class TestUpdateSnapshot:
         _seed_ticker("AAPL")
         response = client.put(
             "/snapshots",
-            json={"ticker_symbol": "AAPL", "price": "150.0", "daily_change_pct": "-2.5"},
+            json={
+                "ticker_symbol": "AAPL",
+                "price": "150.0",
+                "daily_change_pct": "-2.5",
+            },
         )
         assert response.status_code == 200
         assert float(response.json()["daily_change_pct"]) == pytest.approx(-2.5)

@@ -17,6 +17,7 @@ from database.bigtable import (
     read_row,
     write_row,
 )
+from dependencies import require_auth_or_service_key
 from ledger_shared import write_transaction_ledger_row
 from models.schemas import BalanceRead, BalanceUpdate, DepositRequest
 from services.auth_factory import get_auth_service
@@ -44,7 +45,10 @@ def _data_to_balance(account_id: str, data: dict) -> BalanceRead:
     summary="Get account balance",
     description="Retrieve the current balance for a trading account.",
 )
-async def get_balance(account_id: str) -> BalanceRead:
+async def get_balance(
+    account_id: str,
+    caller_user_id: str | None = Depends(require_auth_or_service_key),
+) -> BalanceRead:
     """Get account balance."""
     account_key = create_row_key("account", account_id)
     data = read_row(TABLE_ACCOUNTS, account_key)
@@ -54,6 +58,13 @@ async def get_balance(account_id: str) -> BalanceRead:
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Account not found",
         )
+
+    if caller_user_id is not None:
+        if decode_string(data.get("user_id", b"")) != caller_user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not your account",
+            )
 
     return _data_to_balance(account_id, data)
 
@@ -194,8 +205,12 @@ async def delete_account(
     account_key = create_row_key("account", account_id)
     data = read_row(TABLE_ACCOUNTS, account_key)
     if not data:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
+        )
     if decode_string(data.get("user_id", b"")) != user.user_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your account")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your account"
+        )
     delete_row(TABLE_ACCOUNTS, account_key)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

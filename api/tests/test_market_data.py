@@ -1,20 +1,28 @@
 """Tests for /market-data HTTP endpoints."""
 
-import pytest
-
 
 class TestCreateTick:
     def test_create_tick_returns_201(self, client):
         response = client.post(
             "/market-data/ticks",
-            json={"ticker": "AAPL", "price": 175.50, "volume": 1000, "source": "NASDAQ"},
+            json={
+                "ticker": "AAPL",
+                "price": 175.50,
+                "volume": 1000,
+                "source": "NASDAQ",
+            },
         )
         assert response.status_code == 201
 
     def test_create_tick_response_fields(self, client):
         response = client.post(
             "/market-data/ticks",
-            json={"ticker": "AAPL", "price": 175.50, "volume": 1000, "source": "NASDAQ"},
+            json={
+                "ticker": "AAPL",
+                "price": 175.50,
+                "volume": 1000,
+                "source": "NASDAQ",
+            },
         )
         data = response.json()
         assert data["ticker"] == "AAPL"
@@ -34,7 +42,12 @@ class TestCreateTick:
     def test_create_tick_ticker_too_long_rejected(self, client):
         response = client.post(
             "/market-data/ticks",
-            json={"ticker": "TOOLONGNAME", "price": 100.0, "volume": 100, "source": "NYSE"},
+            json={
+                "ticker": "TOOLONGNAME",
+                "price": 100.0,
+                "volume": 100,
+                "source": "NYSE",
+            },
         )
         assert response.status_code == 422
 
@@ -42,7 +55,12 @@ class TestCreateTick:
         for ticker in ["AAPL", "TSLA"]:
             resp = client.post(
                 "/market-data/ticks",
-                json={"ticker": ticker, "price": 100.0, "volume": 500, "source": "NYSE"},
+                json={
+                    "ticker": ticker,
+                    "price": 100.0,
+                    "volume": 500,
+                    "source": "NYSE",
+                },
             )
             assert resp.status_code == 201
 
@@ -79,7 +97,12 @@ class TestGetHistory:
         for price in [100.0, 101.0, 102.0]:
             client.post(
                 "/market-data/ticks",
-                json={"ticker": "AAPL", "price": price, "volume": 500, "source": "NYSE"},
+                json={
+                    "ticker": "AAPL",
+                    "price": price,
+                    "volume": 500,
+                    "source": "NYSE",
+                },
             )
         response = client.get("/market-data/history?ticker=AAPL")
         assert len(response.json()["ticks"]) == 3
@@ -88,7 +111,12 @@ class TestGetHistory:
         for i in range(5):
             client.post(
                 "/market-data/ticks",
-                json={"ticker": "AAPL", "price": float(100 + i), "volume": 100, "source": "NYSE"},
+                json={
+                    "ticker": "AAPL",
+                    "price": float(100 + i),
+                    "volume": 100,
+                    "source": "NYSE",
+                },
             )
         response = client.get("/market-data/history?ticker=AAPL&limit=3")
         assert len(response.json()["ticks"]) == 3

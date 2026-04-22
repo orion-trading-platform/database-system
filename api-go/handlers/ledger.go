@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"trading-platform-api-go/database"
 	"trading-platform-api-go/ledger"
 	"trading-platform-api-go/models"
 )
@@ -21,7 +22,8 @@ type ledgerHTTPService interface {
 
 // LedgerHandler serves the account ledger HTTP API.
 type LedgerHandler struct {
-	Svc ledgerHTTPService
+	Svc  ledgerHTTPService
+	Rows bigtableRows
 }
 
 const dateLayout = "2006-01-02"
@@ -68,12 +70,38 @@ func parseDateRangeUTC(startStr, endStr string) (start, end time.Time, normStart
 	return s, e, ns, ne, ""
 }
 
+func (h *LedgerHandler) checkAccountOwner(w http.ResponseWriter, r *http.Request, accountID string) (userID string, ok bool) {
+	userID, ok = UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return "", false
+	}
+	accKey := database.CreateRowKey("account", accountID)
+	accData, err := h.Rows.ReadRow(r.Context(), database.TableAccounts, accKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return "", false
+	}
+	if accData == nil {
+		writeError(w, http.StatusNotFound, "Account not found")
+		return "", false
+	}
+	if database.DecodeString(accData["user_id"]) != userID {
+		writeError(w, http.StatusForbidden, "Not your account")
+		return "", false
+	}
+	return userID, true
+}
+
 // GetSummary returns P&L and balance metrics for a date range.
 func (h *LedgerHandler) GetSummary(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	accountID := q.Get("account_id")
 	if accountID == "" {
 		writeError(w, http.StatusBadRequest, "account_id query parameter is required (Bigtable tenant scope)")
+		return
+	}
+	if _, ok := h.checkAccountOwner(w, r, accountID); !ok {
 		return
 	}
 	_, _, ns, ne, errMsg := parseDateRangeUTC(q.Get("startDate"), q.Get("endDate"))
@@ -96,6 +124,9 @@ func (h *LedgerHandler) GetActivity(w http.ResponseWriter, r *http.Request) {
 	accountID := q.Get("account_id")
 	if accountID == "" {
 		writeError(w, http.StatusBadRequest, "account_id query parameter is required (Bigtable tenant scope)")
+		return
+	}
+	if _, ok := h.checkAccountOwner(w, r, accountID); !ok {
 		return
 	}
 	start, end, _, _, errMsg := parseDateRangeUTC(q.Get("startDate"), q.Get("endDate"))
@@ -148,6 +179,31 @@ func (h *LedgerHandler) GetActivityByID(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "missing activity id")
 		return
 	}
+
+	idxKey := ledger.ActivityIndexRowKey(id)
+	idxData, err := h.Rows.ReadRow(r.Context(), database.TableLedger, idxKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if idxData == nil {
+		writeError(w, http.StatusNotFound, "activity not found")
+		return
+	}
+	pk := database.DecodeString(idxData[ledger.ColPK])
+	if pk == "" {
+		writeError(w, http.StatusNotFound, "activity not found")
+		return
+	}
+	accountID, _, _, pkOK := ledger.ParseActivityRowKey(pk)
+	if !pkOK {
+		writeError(w, http.StatusInternalServerError, "malformed activity key")
+		return
+	}
+	if _, ok := h.checkAccountOwner(w, r, accountID); !ok {
+		return
+	}
+
 	detail, ok, err := h.Svc.GetActivityDetail(r.Context(), id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -166,6 +222,9 @@ func (h *LedgerHandler) GetHistory(w http.ResponseWriter, r *http.Request) {
 	accountID := q.Get("account_id")
 	if accountID == "" {
 		writeError(w, http.StatusBadRequest, "account_id query parameter is required")
+		return
+	}
+	if _, ok := h.checkAccountOwner(w, r, accountID); !ok {
 		return
 	}
 

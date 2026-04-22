@@ -22,7 +22,12 @@ from datetime import UTC, datetime, timedelta
 from faker import Faker
 
 from database import bigtable as bt
-from ledger_shared import activity_row_key, salt_prefix, summary_key, write_transaction_ledger_row
+from ledger_shared import (
+    activity_row_key,
+    salt_prefix,
+    summary_key,
+    write_transaction_ledger_row,
+)
 from orderdomain import OrderSide, OrderStatus, OrderType, order_row_payload
 
 fake = Faker()
@@ -146,9 +151,13 @@ def seed_ledger(
             day_metrics = {
                 COL_NET_PL: round(metrics[COL_NET_PL] + random.uniform(-100, 100), 2),
                 COL_REALIZED: metrics[COL_REALIZED],
-                COL_UNREALIZED: round(metrics[COL_UNREALIZED] + random.uniform(-50, 50), 2),
+                COL_UNREALIZED: round(
+                    metrics[COL_UNREALIZED] + random.uniform(-50, 50), 2
+                ),
                 COL_CASH: metrics[COL_CASH],
-                COL_ACCT_VAL: round(metrics[COL_ACCT_VAL] + random.uniform(-500, 500), 2),
+                COL_ACCT_VAL: round(
+                    metrics[COL_ACCT_VAL] + random.uniform(-500, 500), 2
+                ),
                 COL_BUYING: metrics[COL_BUYING],
             }
             s_key = summary_key(account_id, day, day)
@@ -197,7 +206,7 @@ def seed_bigtable(
             user_key,
             {
                 "email": email,
-                "password_hash": hash_password("password123"), 
+                "password_hash": hash_password("password123"),
                 "created_at": int(anchor.timestamp() * 1_000_000),
             },
         )
@@ -311,9 +320,7 @@ def seed_bigtable(
         symbol = random.choice(active_symbols) if active_symbols else "AAPL"
         order_ts = ref_ts_us - (i * 1000 * 1000)
         ot = OrderType.LIMIT if i % 2 == 0 else OrderType.MARKET
-        limit_px = (
-            round(random.uniform(50, 400), 2) if ot == OrderType.LIMIT else 0.0
-        )
+        limit_px = round(random.uniform(50, 400), 2) if ot == OrderType.LIMIT else 0.0
         row_key = bt.create_row_key(symbol, OrderStatus.PENDING, order_ts)
         bt.write_row(
             bt.TABLE_ORDERS,

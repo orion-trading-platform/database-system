@@ -38,6 +38,18 @@ func (h *AccountsHandler) GetBalance(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !IsServiceAuth(r.Context()) {
+		userID, ok := UserIDFromCtx(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "Unauthorized")
+			return
+		}
+		if database.DecodeString(data["user_id"]) != userID {
+			writeError(w, http.StatusForbidden, "Not your account")
+			return
+		}
+	}
+
 	writeJSON(w, http.StatusOK, models.BalanceRead{
 		AccountID: accID,
 		Balance:   database.DecodeFloat(data["balance"]),

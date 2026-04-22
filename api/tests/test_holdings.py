@@ -1,44 +1,55 @@
 """Tests for /holdings HTTP endpoints."""
 
-import pytest
-
 
 class TestGetHoldings:
-    def test_empty_portfolio(self, client):
-        response = client.get("/holdings/acc_empty")
+    def test_empty_portfolio(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("acc_empty", uid)
+        response = authed_client.get("/holdings/acc_empty")
         assert response.status_code == 200
         data = response.json()
         assert data["account_id"] == "acc_empty"
         assert data["holdings"] == []
 
-    def test_portfolio_after_upsert(self, client):
-        client.put(
+    def test_portfolio_after_upsert(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("acc1", uid)
+        authed_client.put(
             "/holdings/acc1",
             json={"ticker": "AAPL", "quantity": 10.0, "cost_basis": 150.0},
         )
-        response = client.get("/holdings/acc1")
+        response = authed_client.get("/holdings/acc1")
         assert response.status_code == 200
         data = response.json()
         assert data["account_id"] == "acc1"
         assert len(data["holdings"]) == 1
         assert data["holdings"][0]["ticker"] == "AAPL"
 
-    def test_portfolio_multiple_holdings(self, client):
+    def test_portfolio_multiple_holdings(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("acc2", uid)
         for ticker in ["AAPL", "TSLA", "GOOG"]:
-            client.put(
+            authed_client.put(
                 "/holdings/acc2",
                 json={"ticker": ticker, "quantity": 5.0, "cost_basis": 100.0},
             )
-        response = client.get("/holdings/acc2")
+        response = authed_client.get("/holdings/acc2")
         assert response.status_code == 200
         assert len(response.json()["holdings"]) == 3
 
-    def test_portfolio_isolation_between_accounts(self, client):
-        client.put(
+    def test_portfolio_isolation_between_accounts(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("acc_a", uid)
+        seed_account("acc_b", uid)
+        authed_client.put(
             "/holdings/acc_a",
             json={"ticker": "AAPL", "quantity": 10.0, "cost_basis": 150.0},
         )
-        response = client.get("/holdings/acc_b")
+        response = authed_client.get("/holdings/acc_b")
         assert response.json()["holdings"] == []
 
 
@@ -92,20 +103,26 @@ class TestUpsertHolding:
 
 
 class TestGetSingleHolding:
-    def test_get_holding_found(self, client):
-        client.put(
+    def test_get_holding_found(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("acc1", uid)
+        authed_client.put(
             "/holdings/acc1",
             json={"ticker": "AAPL", "quantity": 7.5, "cost_basis": 200.0},
         )
-        response = client.get("/holdings/acc1/AAPL")
+        response = authed_client.get("/holdings/acc1/AAPL")
         assert response.status_code == 200
         data = response.json()
         assert data["ticker"] == "AAPL"
         assert data["quantity"] == 7.5
         assert data["cost_basis"] == 200.0
 
-    def test_get_holding_not_found_returns_zero(self, client):
-        response = client.get("/holdings/acc_x/MSFT")
+    def test_get_holding_not_found_returns_zero(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("acc_x", uid)
+        response = authed_client.get("/holdings/acc_x/MSFT")
         assert response.status_code == 200
         data = response.json()
         assert data["ticker"] == "MSFT"

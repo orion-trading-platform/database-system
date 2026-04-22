@@ -5,17 +5,21 @@ from __future__ import annotations
 import math
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.security import OAuth2PasswordBearer
 
 from database.bigtable import (
+    TABLE_ACCOUNTS,
     TABLE_LEDGER,
+    create_row_key,
     decode_float,
     decode_string,
     parse_row_key,
     prefix_scan,
     read_row,
-    create_row_key,
 )
+from services.auth_factory import get_auth_service
+from services.auth_service import AuthService
 from ledger_shared import (
     COL_ACCT_VAL,
     COL_AMOUNT,
@@ -54,6 +58,8 @@ from models.schemas import (
     LedgerHistoryEntry,
     LedgerSummary,
 )
+
+_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 router = APIRouter(prefix="/api/ledger", tags=["Ledger"])
 
@@ -170,7 +176,19 @@ async def get_ledger_summary(
     account_id: str = Query(..., description="Account identifier."),
     start_date: str = Query(..., alias="startDate"),
     end_date: str = Query(..., alias="endDate"),
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
 ) -> LedgerSummary:
+    user = svc.get_current_user(token)
+    acc_data = read_row(TABLE_ACCOUNTS, create_row_key("account", account_id))
+    if acc_data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
+        )
+    if decode_string(acc_data.get("user_id", b"")) != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your account"
+        )
     _, _, ns, ne = _parse_date_range(start_date, end_date)
     row = read_row(TABLE_LEDGER, _summary_key(account_id, ns, ne))
     if row is None:
@@ -201,8 +219,22 @@ async def list_ledger_activity(
     symbol: str | None = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100, alias="pageSize"),
-    sort: str | None = Query(None, description="timestamp_desc (default) or timestamp_asc."),
+    sort: str | None = Query(
+        None, description="timestamp_desc (default) or timestamp_asc."
+    ),
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
 ) -> ActivityPage:
+    user = svc.get_current_user(token)
+    acc_data = read_row(TABLE_ACCOUNTS, create_row_key("account", account_id))
+    if acc_data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
+        )
+    if decode_string(acc_data.get("user_id", b"")) != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your account"
+        )
     start_utc, end_utc, _, _ = _parse_date_range(start_date, end_date)
     if sort is not None and sort not in ("timestamp_asc", "timestamp_desc"):
         raise HTTPException(
@@ -281,7 +313,12 @@ async def list_ledger_activity(
     summary="Get ledger activity by id",
     description="Full activity record including execution details.",
 )
-async def get_ledger_activity_by_id(id: str) -> ActivityDetail:  # noqa: A002
+async def get_ledger_activity_by_id(
+    id: str,  # noqa: A002
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+) -> ActivityDetail:
+    user = svc.get_current_user(token)
     idx = read_row(TABLE_LEDGER, _index_key(id))
     if idx is None:
         raise HTTPException(
@@ -299,6 +336,15 @@ async def get_ledger_activity_by_id(id: str) -> ActivityDetail:  # noqa: A002
             status_code=status.HTTP_404_NOT_FOUND, detail="activity not found"
         )
     parts = parse_row_key(pk_bytes)
+    if len(parts) == 5 and parts[0] == "L":
+        acc_data = read_row(TABLE_ACCOUNTS, create_row_key("account", parts[2]))
+        if (
+            acc_data is None
+            or decode_string(acc_data.get("user_id", b"")) != user.user_id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Not your account"
+            )
     aid = parts[4] if len(parts) == 5 and parts[0] == "L" else id
     return _decode_activity_detail(aid, data)
 
@@ -314,7 +360,19 @@ async def get_ledger_history(
     account_id: str = Query(..., description="Account identifier."),
     start_date: str | None = Query(None, alias="startDate"),
     end_date: str | None = Query(None, alias="endDate"),
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
 ) -> LedgerHistory:
+    user = svc.get_current_user(token)
+    acc_data = read_row(TABLE_ACCOUNTS, create_row_key("account", account_id))
+    if acc_data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
+        )
+    if decode_string(acc_data.get("user_id", b"")) != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your account"
+        )
     # Default range is last 30 days
     if not end_date:
         now = datetime.now(UTC)

@@ -66,9 +66,9 @@ async def get_snapshots(
 
     if sort_by_change:
         snapshots.sort(
-            key=lambda s: float(s.daily_change_pct)
-            if s.daily_change_pct is not None
-            else 0.0,
+            key=lambda s: (
+                float(s.daily_change_pct) if s.daily_change_pct is not None else 0.0
+            ),
             reverse=True,
         )
     else:

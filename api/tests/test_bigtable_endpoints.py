@@ -25,7 +25,6 @@ class TestMarketDataEndpoints:
 
     def test_get_market_history(self, client):
         """Test getting market history."""
-        # Create some ticks first
         for i in range(3):
             client.post(
                 "/market-data/ticks",
@@ -48,13 +47,13 @@ class TestMarketDataEndpoints:
 class TestOrderEndpoints:
     """Test cases for /orders endpoints."""
 
-    def test_create_order(self, client):
-        """Test placing a new order."""
-        response = client.post(
+    def test_create_order(self, authed_client, registered_user):
+        uid, _ = registered_user
+        response = authed_client.post(
             "/orders",
             json={
                 "ticker": "AAPL",
-                "user_id": "user123",
+                "user_id": uid,
                 "account_id": "2000000000",
                 "side": "BUY",
                 "order_type": "LIMIT",
@@ -72,13 +71,13 @@ class TestOrderEndpoints:
         assert data["order_type"] == "LIMIT"
         assert data["filled_qty"] == 0.0
 
-    def test_create_order_invalid_side(self, client):
-        """Test order with invalid side returns 422."""
-        response = client.post(
+    def test_create_order_invalid_side(self, authed_client, registered_user):
+        uid, _ = registered_user
+        response = authed_client.post(
             "/orders",
             json={
                 "ticker": "AAPL",
-                "user_id": "user123",
+                "user_id": uid,
                 "account_id": "2000000000",
                 "side": "INVALID",
                 "order_type": "LIMIT",
@@ -89,15 +88,14 @@ class TestOrderEndpoints:
 
         assert response.status_code == 422
 
-    def test_get_active_orders(self, client):
-        """Test getting active orders."""
-        # Create some orders
+    def test_get_active_orders(self, authed_client, registered_user):
+        uid, _ = registered_user
         for i in range(3):
-            client.post(
+            authed_client.post(
                 "/orders",
                 json={
                     "ticker": "AAPL",
-                    "user_id": f"user{i}",
+                    "user_id": uid,
                     "account_id": str(2000000000 + i),
                     "side": "BUY",
                     "order_type": "LIMIT",
@@ -106,18 +104,19 @@ class TestOrderEndpoints:
                 },
             )
 
-        response = client.get("/orders/active?ticker=AAPL")
+        response = authed_client.get("/orders/active?ticker=AAPL")
 
         assert response.status_code == 200
         data = response.json()
         assert len(data["orders"]) == 3
 
-    def test_get_order_found(self, client):
-        create_resp = client.post(
+    def test_get_order_found(self, authed_client, registered_user):
+        uid, _ = registered_user
+        create_resp = authed_client.post(
             "/orders",
             json={
                 "ticker": "AAPL",
-                "user_id": "u1",
+                "user_id": uid,
                 "account_id": "acc1",
                 "side": "BUY",
                 "order_type": "LIMIT",
@@ -128,7 +127,7 @@ class TestOrderEndpoints:
         assert create_resp.status_code == 201
         created = create_resp.json()
 
-        resp = client.get(f"/orders/AAPL/{created['timestamp']}")
+        resp = authed_client.get(f"/orders/AAPL/{created['timestamp']}")
         assert resp.status_code == 200
 
         data = resp.json()
@@ -136,24 +135,22 @@ class TestOrderEndpoints:
         assert data["timestamp"] == created["timestamp"]
         assert data["status"] == "PENDING"
 
-
-    def test_get_order_not_found(self, client):
-        resp = client.get("/orders/ZZZ/1700000000000000")
+    def test_get_order_not_found(self, authed_client):
+        resp = authed_client.get("/orders/ZZZ/1700000000000000")
         assert resp.status_code == 404
         assert resp.json()["detail"] == "Order not found"
 
-
-    def test_get_order_bad_timestamp(self, client):
-        resp = client.get("/orders/AAPL/notanumber")
+    def test_get_order_bad_timestamp(self, authed_client):
+        resp = authed_client.get("/orders/AAPL/notanumber")
         assert resp.status_code == 422
 
-
-    def test_delete_order_found(self, client):
-        create_resp = client.post(
+    def test_delete_order_found(self, authed_client, registered_user):
+        uid, _ = registered_user
+        create_resp = authed_client.post(
             "/orders",
             json={
                 "ticker": "AAPL",
-                "user_id": "u1",
+                "user_id": uid,
                 "account_id": "acc1",
                 "side": "BUY",
                 "order_type": "LIMIT",
@@ -164,29 +161,28 @@ class TestOrderEndpoints:
         assert create_resp.status_code == 201
         created = create_resp.json()
 
-        resp = client.delete(f"/orders/AAPL/{created['timestamp']}")
+        resp = authed_client.delete(f"/orders/AAPL/{created['timestamp']}")
         assert resp.status_code == 204
 
-        get_resp = client.get(f"/orders/AAPL/{created['timestamp']}")
+        get_resp = authed_client.get(f"/orders/AAPL/{created['timestamp']}")
         assert get_resp.status_code == 404
 
-
-    def test_delete_order_not_found(self, client):
-        resp = client.delete("/orders/ZZZ/1700000000000000")
+    def test_delete_order_not_found(self, authed_client):
+        resp = authed_client.delete("/orders/ZZZ/1700000000000000")
         assert resp.status_code == 404
         assert resp.json()["detail"] == "Order not found"
 
-
-    def test_delete_order_bad_timestamp(self, client):
-        resp = client.delete("/orders/AAPL/notanumber")
+    def test_delete_order_bad_timestamp(self, authed_client):
+        resp = authed_client.delete("/orders/AAPL/notanumber")
         assert resp.status_code == 422
 
-    def test_market_order_zero_limit(self, client):
-        r = client.post(
+    def test_market_order_zero_limit(self, authed_client, registered_user):
+        uid, _ = registered_user
+        r = authed_client.post(
             "/orders",
             json={
                 "ticker": "MSFT",
-                "user_id": "u1",
+                "user_id": uid,
                 "account_id": "a1",
                 "side": "SELL",
                 "order_type": "MARKET",
@@ -196,12 +192,13 @@ class TestOrderEndpoints:
         )
         assert r.status_code == 201
 
-    def test_patch_order_partial_and_full(self, client):
-        create = client.post(
+    def test_patch_order_partial_and_full(self, authed_client, registered_user):
+        uid, _ = registered_user
+        create = authed_client.post(
             "/orders",
             json={
                 "ticker": "NVDA",
-                "user_id": "u1",
+                "user_id": uid,
                 "account_id": "acc1",
                 "side": "BUY",
                 "order_type": "LIMIT",
@@ -211,22 +208,22 @@ class TestOrderEndpoints:
         )
         assert create.status_code == 201
         ts = create.json()["timestamp"]
-        p1 = client.patch(
+        p1 = authed_client.patch(
             f"/orders/NVDA/{ts}/status",
             json={"new_status": "PARTIALLY_FILLED", "filled_qty": 4.0},
         )
         assert p1.status_code == 200
         assert p1.json()["status"] == "PARTIALLY_FILLED"
         assert p1.json()["filled_qty"] == 4.0
-        active = client.get("/orders/active?ticker=NVDA")
+        active = authed_client.get("/orders/active?ticker=NVDA")
         assert len(active.json()["orders"]) == 1
-        p2 = client.patch(
+        p2 = authed_client.patch(
             f"/orders/NVDA/{ts}/status",
             json={"new_status": "FILLED", "filled_qty": 10.0},
         )
         assert p2.status_code == 200
         assert p2.json()["status"] == "FILLED"
-        active2 = client.get("/orders/active?ticker=NVDA")
+        active2 = authed_client.get("/orders/active?ticker=NVDA")
         assert len(active2.json()["orders"]) == 0
 
     def test_patch_order_not_found(self, client):
@@ -236,12 +233,13 @@ class TestOrderEndpoints:
         )
         assert r.status_code == 404
 
-    def test_patch_order_filled_qty_regress(self, client):
-        create = client.post(
+    def test_patch_order_filled_qty_regress(self, authed_client, registered_user):
+        uid, _ = registered_user
+        create = authed_client.post(
             "/orders",
             json={
                 "ticker": "Y",
-                "user_id": "u",
+                "user_id": uid,
                 "account_id": "a",
                 "side": "BUY",
                 "order_type": "LIMIT",
@@ -250,11 +248,11 @@ class TestOrderEndpoints:
             },
         )
         ts = create.json()["timestamp"]
-        client.patch(
+        authed_client.patch(
             f"/orders/Y/{ts}/status",
             json={"new_status": "PARTIALLY_FILLED", "filled_qty": 6.0},
         )
-        r = client.patch(
+        r = authed_client.patch(
             f"/orders/Y/{ts}/status",
             json={"new_status": "PARTIALLY_FILLED", "filled_qty": 3.0},
         )
@@ -265,7 +263,6 @@ class TestHoldingsEndpoints:
     """Test cases for /holdings endpoints."""
 
     def test_update_holding(self, client):
-        """Test updating a holding."""
         response = client.put(
             "/holdings/ACC123",
             json={
@@ -281,11 +278,11 @@ class TestHoldingsEndpoints:
         assert data["quantity"] == 100.0
         assert data["cost_basis"] == 145.50
 
-    def test_get_holdings(self, client):
-        """Test getting portfolio holdings."""
-        # Create some holdings
+    def test_get_holdings(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("ACC123", uid)
         for ticker in ["AAPL", "GOOGL", "MSFT"]:
-            client.put(
+            authed_client.put(
                 "/holdings/ACC123",
                 json={
                     "ticker": ticker,
@@ -294,17 +291,17 @@ class TestHoldingsEndpoints:
                 },
             )
 
-        response = client.get("/holdings/ACC123")
+        response = authed_client.get("/holdings/ACC123")
 
         assert response.status_code == 200
         data = response.json()
         assert data["account_id"] == "ACC123"
         assert len(data["holdings"]) == 3
 
-    def test_get_specific_holding(self, client):
-        """Test getting a specific holding."""
-        # Create holding
-        client.put(
+    def test_get_specific_holding(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("ACC123", uid)
+        authed_client.put(
             "/holdings/ACC123",
             json={
                 "ticker": "AAPL",
@@ -313,16 +310,19 @@ class TestHoldingsEndpoints:
             },
         )
 
-        response = client.get("/holdings/ACC123/AAPL")
+        response = authed_client.get("/holdings/ACC123/AAPL")
 
         assert response.status_code == 200
         data = response.json()
         assert data["ticker"] == "AAPL"
         assert data["quantity"] == 50.0
 
-    def test_get_nonexistent_holding(self, client):
-        """Test getting non-existent holding returns zero."""
-        response = client.get("/holdings/ACC999/UNKNOWN")
+    def test_get_nonexistent_holding(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("ACC999", uid)
+        response = authed_client.get("/holdings/ACC999/UNKNOWN")
 
         assert response.status_code == 200
         data = response.json()
@@ -330,8 +330,12 @@ class TestHoldingsEndpoints:
 
 
 class TestTransactionEndpoints:
-    def test_transactions_http_contract_post_and_get_shapes(self, client):
-        post = client.post(
+    def test_transactions_http_contract_post_and_get_shapes(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("COMPAT", uid)
+        post = authed_client.post(
             "/transactions",
             json={
                 "account_id": "COMPAT",
@@ -355,7 +359,7 @@ class TestTransactionEndpoints:
         assert body["amount"] == -50.0
         assert body["transaction_id"] == "compat-tx-1"
 
-        lst = client.get("/transactions?account_id=COMPAT")
+        lst = authed_client.get("/transactions?account_id=COMPAT")
         assert lst.status_code == 200
         out = lst.json()
         assert set(out.keys()) == {"account_id", "transactions", "total"}
@@ -372,9 +376,13 @@ class TestTransactionEndpoints:
         }
         assert item["transaction_id"] == "compat-tx-1"
 
-    def test_transactions_get_limit_query_backward_compatible(self, client):
+    def test_transactions_get_limit_query_backward_compatible(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("LIMACC", uid)
         for i in range(5):
-            r = client.post(
+            r = authed_client.post(
                 "/transactions",
                 json={
                     "account_id": "LIMACC",
@@ -384,7 +392,7 @@ class TestTransactionEndpoints:
                 },
             )
             assert r.status_code == 201
-        r = client.get("/transactions?account_id=LIMACC&limit=2")
+        r = authed_client.get("/transactions?account_id=LIMACC&limit=2")
         assert r.status_code == 200
         d = r.json()
         assert d["total"] == 2
@@ -420,21 +428,23 @@ class TestTransactionEndpoints:
 
         assert response.status_code == 422
 
-    def test_get_transactions_missing_account_id_422(self, client):
-        r = client.get("/transactions")
+    def test_get_transactions_missing_account_id_422(self, authed_client):
+        r = authed_client.get("/transactions")
         assert r.status_code == 422
 
-    def test_get_transactions_invalid_limit_422(self, client):
-        r = client.get("/transactions?account_id=x&limit=not-a-number")
+    def test_get_transactions_invalid_limit_422(self, authed_client):
+        r = authed_client.get("/transactions?account_id=x&limit=not-a-number")
         assert r.status_code == 422
-        r2 = client.get("/transactions?account_id=x&limit=0")
+        r2 = authed_client.get("/transactions?account_id=x&limit=0")
         assert r2.status_code == 422
-        r3 = client.get("/transactions?account_id=x&limit=5000")
+        r3 = authed_client.get("/transactions?account_id=x&limit=5000")
         assert r3.status_code == 422
 
-    def test_get_transactions(self, client):
+    def test_get_transactions(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("ACC123", uid)
         for i in range(3):
-            client.post(
+            authed_client.post(
                 "/transactions",
                 json={
                     "account_id": "ACC123",
@@ -444,19 +454,23 @@ class TestTransactionEndpoints:
                 },
             )
 
-        response = client.get("/transactions?account_id=ACC123")
+        response = authed_client.get("/transactions?account_id=ACC123")
 
         assert response.status_code == 200
         data = response.json()
         assert data["account_id"] == "ACC123"
         assert len(data["transactions"]) == 3
 
-    def test_post_transactions_unified_with_ledger(self, client):
-        from datetime import date
+    def test_post_transactions_unified_with_ledger(
+        self, authed_client, registered_user, seed_account
+    ):
+        from datetime import datetime, timezone
 
-        today = date.today().isoformat()
+        uid, _ = registered_user
+        seed_account("UNIFY1", uid)
+        today = datetime.now(timezone.utc).date().isoformat()
         tx_id = "unified-tx-001"
-        c = client.post(
+        c = authed_client.post(
             "/transactions",
             json={
                 "account_id": "UNIFY1",
@@ -467,7 +481,7 @@ class TestTransactionEndpoints:
         )
         assert c.status_code == 201
 
-        act = client.get(
+        act = authed_client.get(
             "/api/ledger/activity",
             params={
                 "account_id": "UNIFY1",
@@ -479,7 +493,7 @@ class TestTransactionEndpoints:
         ids = [x["id"] for x in act.json()["items"]]
         assert tx_id in ids
 
-        detail = client.get(f"/api/ledger/activity/{tx_id}")
+        detail = authed_client.get(f"/api/ledger/activity/{tx_id}")
         assert detail.status_code == 200
         assert detail.json()["id"] == tx_id
         assert detail.json()["type"] == "DEPOSIT"

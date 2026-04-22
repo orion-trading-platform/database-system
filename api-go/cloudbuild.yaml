@@ -23,7 +23,7 @@ steps:
       - --service-account=${_SERVICE_ACCOUNT}
       - --allow-unauthenticated
       - --set-env-vars=USE_LOCAL_DB=false,BIGTABLE_PROJECT_ID=${_BIGTABLE_PROJECT_ID},BIGTABLE_INSTANCE_ID=${_BIGTABLE_INSTANCE_ID},FROM_EMAIL=${_FROM_EMAIL},RESET_PASSWORD_URL=${_RESET_PASSWORD_URL}
-      - --set-secrets=ACCESS_SECRET_KEY=access-secret-key:latest,REFRESH_SECRET_KEY=refresh-secret-key:latest,RESEND_API_KEY=resend-api-key:latest,RECAPTCHA_SECRET_KEY=recaptcha-secret-key:latest
+      - --set-secrets=ACCESS_SECRET_KEY=access-secret-key:latest,REFRESH_SECRET_KEY=refresh-secret-key:latest,RESEND_API_KEY=resend-api-key:latest,RECAPTCHA_SECRET_KEY=recaptcha-secret-key:latest,SERVICE_AUTH_KEY=service-auth-key:latest
 
 images:
   - ${_IMAGE}

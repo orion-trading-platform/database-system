@@ -44,5 +44,5 @@ jobs:
             --allow-unauthenticated \
             --service-account=api-go-sa@${{ env.PROJECT_ID }}.iam.gserviceaccount.com \
             --memory=256Mi --cpu=1 --max-instances=1 \
-            --set-secrets="ACCESS_SECRET_KEY=api-go-access_secret_key:latest,REFRESH_SECRET_KEY=api-go-refresh_secret_key:latest,RESEND_API_KEY=api-go-resend_api_key:latest,RECAPTCHA_SECRET_KEY=api-go-recaptcha_secret_key:latest" \
+            --set-secrets="ACCESS_SECRET_KEY=api-go-access_secret_key:latest,REFRESH_SECRET_KEY=api-go-refresh_secret_key:latest,RESEND_API_KEY=api-go-resend_api_key:latest,RECAPTCHA_SECRET_KEY=api-go-recaptcha_secret_key:latest,SERVICE_AUTH_KEY=api-go-service_auth_key:latest" \
             --set-env-vars="BIGTABLE_PROJECT_ID=${{ env.PROJECT_ID }},BIGTABLE_INSTANCE_ID=orion-bigtable,FROM_EMAIL=noreply@send.oriontrading.pro,RESET_PASSWORD_URL=https://oriontrading.pro/reset-password,ACCESS_TOKEN_EXPIRE_MINUTES=15,REFRESH_TOKEN_EXPIRE_DAYS=30,RESET_TOKEN_EXPIRE_MINUTES=30"

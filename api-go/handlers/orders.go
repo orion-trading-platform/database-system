@@ -49,6 +49,17 @@ func (h *OrdersHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !IsServiceAuth(r.Context()) {
+		userID, ok := UserIDFromCtx(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "Unauthorized")
+			return
+		}
+		if req.UserID != userID {
+			writeError(w, http.StatusForbidden, "Forbidden")
+			return
+		}
+	}
 
 	timestamp := time.Now().UnixMicro()
 	if err := h.Repo.InsertPending(r.Context(), req, timestamp); err != nil {
@@ -198,6 +209,17 @@ func (h *OrdersHandler) GetOrder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "Order not found")
 		return
 	}
+	if !IsServiceAuth(r.Context()) {
+		userID, ok := UserIDFromCtx(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "Unauthorized")
+			return
+		}
+		if database.DecodeString(data[orderdomain.ColUserID]) != userID {
+			writeError(w, http.StatusForbidden, "Not your order")
+			return
+		}
+	}
 
 	writeJSON(w, http.StatusOK, orders.ReadModel(rowKey, data))
 }
@@ -225,6 +247,17 @@ func (h *OrdersHandler) DeleteOrder(w http.ResponseWriter, r *http.Request) {
 	if data == nil {
 		writeError(w, http.StatusNotFound, "Order not found")
 		return
+	}
+	if !IsServiceAuth(r.Context()) {
+		userID, ok := UserIDFromCtx(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "Unauthorized")
+			return
+		}
+		if database.DecodeString(data[orderdomain.ColUserID]) != userID {
+			writeError(w, http.StatusForbidden, "Not your order")
+			return
+		}
 	}
 
 	if err := h.Repo.Delete(r.Context(), rowKey); err != nil {

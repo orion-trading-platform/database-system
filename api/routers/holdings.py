@@ -1,17 +1,25 @@
 """Holdings API endpoints (Bigtable)."""
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer
 
 from database.bigtable import (
+    TABLE_ACCOUNTS,
     TABLE_HOLDINGS,
     create_row_key,
     decode_float,
+    decode_string,
     parse_row_key,
     prefix_scan,
     read_row,
     write_row,
 )
+from dependencies import require_auth_or_service_key
 from models.schemas import HoldingRead, HoldingUpdate, PortfolioRead
+from services.auth_factory import get_auth_service
+from services.auth_service import AuthService
+
+_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 router = APIRouter(prefix="/holdings", tags=["Holdings"])
 
@@ -25,8 +33,22 @@ router = APIRouter(prefix="/holdings", tags=["Holdings"])
         "Returns all stocks owned with quantities and cost basis."
     ),
 )
-async def get_holdings(acc_id: str) -> PortfolioRead:
+async def get_holdings(
+    acc_id: str,
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+) -> PortfolioRead:
     """Get all holdings for an account."""
+    user = svc.get_current_user(token)
+    acc_data = read_row(TABLE_ACCOUNTS, create_row_key("account", acc_id))
+    if acc_data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
+        )
+    if decode_string(acc_data.get("user_id", b"")) != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your account"
+        )
     # Create prefix for the account
     prefix = f"{acc_id}#".encode("utf-8")
 
@@ -86,13 +108,29 @@ async def update_holding(acc_id: str, data: HoldingUpdate) -> HoldingRead:
     summary="Get specific holding",
     description="Retrieve a specific holding by account and ticker.",
 )
-async def get_holding(acc_id: str, ticker: str) -> HoldingRead:
+async def get_holding(
+    acc_id: str,
+    ticker: str,
+    caller_user_id: str | None = Depends(require_auth_or_service_key),
+) -> HoldingRead:
     """Get a specific holding."""
+    if caller_user_id is not None:
+        acc_data = read_row(TABLE_ACCOUNTS, create_row_key("account", acc_id))
+        if acc_data is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Account not found",
+            )
+        if decode_string(acc_data.get("user_id", b"")) != caller_user_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not your account",
+            )
+
     row_key = create_row_key(acc_id, ticker)
     data = read_row(TABLE_HOLDINGS, row_key)
 
     if data is None:
-        # Return zero holding if not found
         return HoldingRead(ticker=ticker, quantity=0.0, cost_basis=0.0)
 
     return HoldingRead(

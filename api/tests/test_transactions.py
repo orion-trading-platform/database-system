@@ -2,8 +2,6 @@
 
 import uuid
 
-import pytest
-
 
 def _tx(
     account_id: str = "acc1",
@@ -30,7 +28,9 @@ class TestCreateTransaction:
 
     def test_create_deposit_response_fields(self, client):
         tid = str(uuid.uuid4())
-        response = client.post("/transactions", json=_tx(tx_type="DEPOSIT", amount=500.0, tx_id=tid))
+        response = client.post(
+            "/transactions", json=_tx(tx_type="DEPOSIT", amount=500.0, tx_id=tid)
+        )
         data = response.json()
         assert data["account_id"] == "acc1"
         assert data["type"] == "DEPOSIT"
@@ -40,12 +40,16 @@ class TestCreateTransaction:
         assert data["timestamp"] > 0
 
     def test_create_withdrawal(self, client):
-        response = client.post("/transactions", json=_tx(tx_type="WITHDRAWAL", amount=50.0))
+        response = client.post(
+            "/transactions", json=_tx(tx_type="WITHDRAWAL", amount=50.0)
+        )
         assert response.status_code == 201
         assert response.json()["type"] == "WITHDRAWAL"
 
     def test_create_trade(self, client):
-        response = client.post("/transactions", json=_tx(tx_type="TRADE", amount=1000.0))
+        response = client.post(
+            "/transactions", json=_tx(tx_type="TRADE", amount=1000.0)
+        )
         assert response.status_code == 201
         assert response.json()["type"] == "TRADE"
 
@@ -69,64 +73,81 @@ class TestCreateTransaction:
 
 
 class TestGetTransactions:
-    def test_empty_returns_empty_list(self, client):
-        response = client.get("/transactions?account_id=acc1")
+    def test_empty_returns_empty_list(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("acc1", uid)
+        response = authed_client.get("/transactions?account_id=acc1")
         assert response.status_code == 200
         data = response.json()
         assert data["account_id"] == "acc1"
         assert data["transactions"] == []
         assert data["total"] == 0
 
-    def test_missing_account_id_rejected(self, client):
-        response = client.get("/transactions")
+    def test_missing_account_id_rejected(self, authed_client):
+        response = authed_client.get("/transactions")
         assert response.status_code == 422
 
-    def test_returns_created_transaction(self, client):
+    def test_returns_created_transaction(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("acc1", uid)
         tid = str(uuid.uuid4())
-        client.post("/transactions", json=_tx(account_id="acc1", tx_type="DEPOSIT", tx_id=tid))
-
-        response = client.get("/transactions?account_id=acc1")
+        authed_client.post(
+            "/transactions", json=_tx(account_id="acc1", tx_type="DEPOSIT", tx_id=tid)
+        )
+        response = authed_client.get("/transactions?account_id=acc1")
         data = response.json()
         assert data["total"] == 1
         assert data["transactions"][0]["transaction_id"] == tid
 
-    def test_multiple_transactions(self, client):
+    def test_multiple_transactions(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("acc1", uid)
         for _ in range(3):
-            client.post("/transactions", json=_tx(account_id="acc1", tx_type="DEPOSIT"))
-
-        response = client.get("/transactions?account_id=acc1")
+            authed_client.post(
+                "/transactions", json=_tx(account_id="acc1", tx_type="DEPOSIT")
+            )
+        response = authed_client.get("/transactions?account_id=acc1")
         assert response.json()["total"] == 3
 
-    def test_account_isolation(self, client):
-        client.post("/transactions", json=_tx(account_id="acc_a"))
-        client.post("/transactions", json=_tx(account_id="acc_b"))
-
-        response = client.get("/transactions?account_id=acc_a")
+    def test_account_isolation(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("acc_a", uid)
+        authed_client.post("/transactions", json=_tx(account_id="acc_a"))
+        authed_client.post("/transactions", json=_tx(account_id="acc_b"))
+        response = authed_client.get("/transactions?account_id=acc_a")
         assert response.json()["total"] == 1
         assert response.json()["transactions"][0]["account_id"] == "acc_a"
 
-    def test_deduplication_by_transaction_id(self, client):
-        # Same transaction_id posted twice should appear only once
+    def test_deduplication_by_transaction_id(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("acc1", uid)
         tid = str(uuid.uuid4())
-        client.post("/transactions", json=_tx(account_id="acc1", tx_id=tid))
-        client.post("/transactions", json=_tx(account_id="acc1", tx_id=tid))
-
-        response = client.get("/transactions?account_id=acc1")
+        authed_client.post("/transactions", json=_tx(account_id="acc1", tx_id=tid))
+        authed_client.post("/transactions", json=_tx(account_id="acc1", tx_id=tid))
+        response = authed_client.get("/transactions?account_id=acc1")
         assert response.json()["total"] == 1
 
-    def test_sorted_newest_first(self, client):
+    def test_sorted_newest_first(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("acc1", uid)
         for _ in range(3):
-            client.post("/transactions", json=_tx(account_id="acc1"))
-
-        response = client.get("/transactions?account_id=acc1")
+            authed_client.post("/transactions", json=_tx(account_id="acc1"))
+        response = authed_client.get("/transactions?account_id=acc1")
         timestamps = [t["timestamp"] for t in response.json()["transactions"]]
         assert timestamps == sorted(timestamps, reverse=True)
 
-    def test_limit_param(self, client):
+    def test_limit_param(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("acc1", uid)
         for _ in range(5):
-            client.post("/transactions", json=_tx(account_id="acc1"))
-
-        response = client.get("/transactions?account_id=acc1&limit=2")
+            authed_client.post("/transactions", json=_tx(account_id="acc1"))
+        response = authed_client.get("/transactions?account_id=acc1&limit=2")
         assert len(response.json()["transactions"]) == 2
 
 
@@ -168,9 +189,13 @@ class TestRejectedTransaction:
         )
         assert response.status_code == 422
 
-    def test_rejected_appears_in_get_transactions(self, client):
+    def test_rejected_appears_in_get_transactions(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("rej_acc", uid)
         tid = str(uuid.uuid4())
-        client.post(
+        authed_client.post(
             "/transactions",
             json=_tx(
                 account_id="rej_acc",
@@ -180,16 +205,20 @@ class TestRejectedTransaction:
                 failure_reason="Insufficient funds",
             ),
         )
-        response = client.get("/transactions?account_id=rej_acc")
+        response = authed_client.get("/transactions?account_id=rej_acc")
         assert response.status_code == 200
         data = response.json()
         assert data["total"] == 1
         assert data["transactions"][0]["type"] == "REJECTED"
         assert data["transactions"][0]["transaction_id"] == tid
 
-    def test_rejected_activity_detail_exposes_failure_reason(self, client):
+    def test_rejected_activity_detail_exposes_failure_reason(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("rej_acc2", uid)
         tid = str(uuid.uuid4())
-        resp = client.post(
+        resp = authed_client.post(
             "/transactions",
             json=_tx(
                 account_id="rej_acc2",
@@ -201,7 +230,7 @@ class TestRejectedTransaction:
         )
         assert resp.status_code == 201
 
-        detail = client.get(f"/api/ledger/activity/{tid}")
+        detail = authed_client.get(f"/api/ledger/activity/{tid}")
         assert detail.status_code == 200
         d = detail.json()
         assert d["id"] == tid
@@ -209,9 +238,13 @@ class TestRejectedTransaction:
         assert d["status"] == "REJECTED"
         assert d["failureReason"] == "Insufficient funds"
 
-    def test_non_rejected_does_not_set_failure_reason(self, client):
+    def test_non_rejected_does_not_set_failure_reason(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("ok_acc", uid)
         tid = str(uuid.uuid4())
-        resp = client.post(
+        resp = authed_client.post(
             "/transactions",
             json=_tx(
                 account_id="ok_acc",
@@ -222,17 +255,19 @@ class TestRejectedTransaction:
         )
         assert resp.status_code == 201
 
-        detail = client.get(f"/api/ledger/activity/{tid}")
+        detail = authed_client.get(f"/api/ledger/activity/{tid}")
         assert detail.status_code == 200
         d = detail.json()
         assert d["status"] == "COMPLETED"
         assert d["failureReason"] is None
 
-    def test_failure_reason_stored_for_non_rejected_if_provided(self, client):
-        # failure_reason is optional on non-REJECTED types; if a caller sends one
-        # it is persisted so activity detail can surface it.
+    def test_failure_reason_stored_for_non_rejected_if_provided(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        seed_account("edge_acc", uid)
         tid = str(uuid.uuid4())
-        resp = client.post(
+        resp = authed_client.post(
             "/transactions",
             json=_tx(
                 account_id="edge_acc",
@@ -244,11 +279,10 @@ class TestRejectedTransaction:
         )
         assert resp.status_code == 201
 
-        detail = client.get(f"/api/ledger/activity/{tid}")
+        detail = authed_client.get(f"/api/ledger/activity/{tid}")
         assert detail.status_code == 200
         assert detail.json()["failureReason"] == "partial fill note"
 
     def test_invalid_type_still_rejected(self, client):
-        # Confirms adding REJECTED did not loosen validation for unknown types.
         response = client.post("/transactions", json=_tx(tx_type="REFUND"))
         assert response.status_code == 422
