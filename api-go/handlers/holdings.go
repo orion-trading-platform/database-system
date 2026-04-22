@@ -16,7 +16,28 @@ type HoldingsHandler struct {
 
 // GetHoldings handles GET /holdings/{acc_id}
 func (h *HoldingsHandler) GetHoldings(w http.ResponseWriter, r *http.Request) {
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	accID := r.PathValue("acc_id")
+
+	accKey := database.CreateRowKey("account", accID)
+	accData, err := h.Rows.ReadRow(r.Context(), database.TableAccounts, accKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if accData == nil {
+		writeError(w, http.StatusNotFound, "Account not found")
+		return
+	}
+	if database.DecodeString(accData["user_id"]) != userID {
+		writeError(w, http.StatusForbidden, "Not your account")
+		return
+	}
 
 	prefix := fmt.Sprintf("%s#", accID)
 	rows, err := h.Rows.PrefixScan(r.Context(), database.TableHoldings, prefix, 1000)
@@ -72,8 +93,29 @@ func (h *HoldingsHandler) UpdateHolding(w http.ResponseWriter, r *http.Request) 
 
 // GetHolding handles GET /holdings/{acc_id}/{ticker}
 func (h *HoldingsHandler) GetHolding(w http.ResponseWriter, r *http.Request) {
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	accID := r.PathValue("acc_id")
 	ticker := r.PathValue("ticker")
+
+	accKey := database.CreateRowKey("account", accID)
+	accData, err := h.Rows.ReadRow(r.Context(), database.TableAccounts, accKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if accData == nil {
+		writeError(w, http.StatusNotFound, "Account not found")
+		return
+	}
+	if database.DecodeString(accData["user_id"]) != userID {
+		writeError(w, http.StatusForbidden, "Not your account")
+		return
+	}
 
 	rowKey := database.CreateRowKey(accID, ticker)
 	data, err := h.Rows.ReadRow(r.Context(), database.TableHoldings, rowKey)

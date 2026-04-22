@@ -2,15 +2,14 @@
 
 import time
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import OAuth2PasswordBearer
 
 from database.bigtable import (
     TABLE_TICKERS,
     TABLE_USERS,
     TABLE_WATCHLISTS,
     create_row_key,
-    decode_float,
-    decode_int,
     decode_string,
     delete_row,
     prefix_scan,
@@ -18,6 +17,10 @@ from database.bigtable import (
     write_row,
 )
 from models.schemas import WatchlistAdd, WatchlistItem, WatchlistRead
+from services.auth_factory import get_auth_service
+from services.auth_service import AuthService
+
+_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 router = APIRouter(prefix="/watchlists", tags=["Watchlists"])
 
@@ -28,8 +31,17 @@ router = APIRouter(prefix="/watchlists", tags=["Watchlists"])
     summary="Get user's watchlist",
     description="Retrieve all tickers in a user's watchlist.",
 )
-async def get_watchlist(u_id: str) -> WatchlistRead:
+async def get_watchlist(
+    u_id: str,
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+) -> WatchlistRead:
     """Get a user's watchlist."""
+    user = svc.get_current_user(token)
+    if u_id != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your watchlist"
+        )
     # Verify user exists
     if not read_row(TABLE_USERS, create_row_key("user", u_id)):
         raise HTTPException(
@@ -58,8 +70,18 @@ async def get_watchlist(u_id: str) -> WatchlistRead:
     summary="Add ticker to watchlist",
     description="Add a stock ticker to a user's watchlist.",
 )
-async def add_to_watchlist(u_id: str, data: WatchlistAdd) -> WatchlistItem:
+async def add_to_watchlist(
+    u_id: str,
+    data: WatchlistAdd,
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+) -> WatchlistItem:
     """Add a ticker to user's watchlist."""
+    user = svc.get_current_user(token)
+    if u_id != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your watchlist"
+        )
     # Verify user exists
     if not read_row(TABLE_USERS, create_row_key("user", u_id)):
         raise HTTPException(
@@ -95,8 +117,18 @@ async def add_to_watchlist(u_id: str, data: WatchlistAdd) -> WatchlistItem:
     summary="Remove ticker from watchlist",
     description="Remove a stock ticker from a user's watchlist.",
 )
-async def remove_from_watchlist(u_id: str, ticker: str) -> None:
+async def remove_from_watchlist(
+    u_id: str,
+    ticker: str,
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+) -> None:
     """Remove a ticker from user's watchlist."""
+    user = svc.get_current_user(token)
+    if u_id != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your watchlist"
+        )
     watchlist_key = create_row_key("watchlist", u_id, ticker)
     if not read_row(TABLE_WATCHLISTS, watchlist_key):
         raise HTTPException(

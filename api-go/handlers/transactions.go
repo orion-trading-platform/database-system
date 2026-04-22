@@ -92,10 +92,31 @@ func (h *TransactionsHandler) CreateTransaction(w http.ResponseWriter, r *http.R
 }
 
 func (h *TransactionsHandler) GetTransactions(w http.ResponseWriter, r *http.Request) {
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	q := r.URL.Query()
 	accountID := q.Get("account_id")
 	if accountID == "" {
 		writeError(w, http.StatusUnprocessableEntity, "account_id query parameter is required")
+		return
+	}
+
+	accKey := database.CreateRowKey("account", accountID)
+	accData, err := h.Rows.ReadRow(r.Context(), database.TableAccounts, accKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if accData == nil {
+		writeError(w, http.StatusNotFound, "Account not found")
+		return
+	}
+	if database.DecodeString(accData["user_id"]) != userID {
+		writeError(w, http.StatusForbidden, "Not your account")
 		return
 	}
 

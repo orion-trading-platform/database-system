@@ -74,9 +74,15 @@ def _to_filled(c: _PatchCtx) -> str | None:
 _TransitionFn = Callable[[_PatchCtx], str | None]
 
 _PATCH_RULES: dict[tuple[str, str], _TransitionFn] = {
-    (OrderStatus.PENDING.value, OrderStatus.PARTIALLY_FILLED.value): _pending_to_partial,
+    (
+        OrderStatus.PENDING.value,
+        OrderStatus.PARTIALLY_FILLED.value,
+    ): _pending_to_partial,
     (OrderStatus.PENDING.value, OrderStatus.FILLED.value): _to_filled,
-    (OrderStatus.PARTIALLY_FILLED.value, OrderStatus.PARTIALLY_FILLED.value): _partial_to_partial,
+    (
+        OrderStatus.PARTIALLY_FILLED.value,
+        OrderStatus.PARTIALLY_FILLED.value,
+    ): _partial_to_partial,
     (OrderStatus.PARTIALLY_FILLED.value, OrderStatus.FILLED.value): _to_filled,
 }
 

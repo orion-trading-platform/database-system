@@ -40,6 +40,12 @@ func clampOrderLimit(limit int) int {
 
 // CreateOrder handles POST /orders
 func (h *OrdersHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	var req models.OrderCreate
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid request body")
@@ -47,6 +53,10 @@ func (h *OrdersHandler) CreateOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := orderdomain.ValidateOrderCreate(req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.UserID != userID {
+		writeError(w, http.StatusForbidden, "Forbidden")
 		return
 	}
 
@@ -176,6 +186,12 @@ func (h *OrdersHandler) PatchOrderStatus(w http.ResponseWriter, r *http.Request)
 
 // GetOrder handles GET /orders/{ticker}/{timestamp}
 func (h *OrdersHandler) GetOrder(w http.ResponseWriter, r *http.Request) {
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	ticker := r.PathValue("ticker")
 	tsStr := r.PathValue("timestamp")
 	if ticker == "" || tsStr == "" {
@@ -196,6 +212,10 @@ func (h *OrdersHandler) GetOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	if data == nil {
 		writeError(w, http.StatusNotFound, "Order not found")
+		return
+	}
+	if database.DecodeString(data[orderdomain.ColUserID]) != userID {
+		writeError(w, http.StatusForbidden, "Not your order")
 		return
 	}
 
@@ -204,6 +224,12 @@ func (h *OrdersHandler) GetOrder(w http.ResponseWriter, r *http.Request) {
 
 // DeleteOrder handles DELETE /orders/{ticker}/{timestamp}
 func (h *OrdersHandler) DeleteOrder(w http.ResponseWriter, r *http.Request) {
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	ticker := r.PathValue("ticker")
 	tsStr := r.PathValue("timestamp")
 	if ticker == "" || tsStr == "" {
@@ -224,6 +250,10 @@ func (h *OrdersHandler) DeleteOrder(w http.ResponseWriter, r *http.Request) {
 	}
 	if data == nil {
 		writeError(w, http.StatusNotFound, "Order not found")
+		return
+	}
+	if database.DecodeString(data[orderdomain.ColUserID]) != userID {
+		writeError(w, http.StatusForbidden, "Not your order")
 		return
 	}
 

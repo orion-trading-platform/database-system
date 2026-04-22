@@ -4,6 +4,7 @@ import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.security import OAuth2PasswordBearer
 
 from database.bigtable import create_row_key, decode_float, decode_string, parse_row_key
 from models.schemas import ActiveOrdersList, OrderCreate, OrderRead, OrderStatusPatch
@@ -25,6 +26,10 @@ from repositories.order_repository import (
     get_orders_repository,
     read_order_model,
 )
+from services.auth_factory import get_auth_service
+from services.auth_service import AuthService
+
+_oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 router = APIRouter(prefix="/orders", tags=["Orders"])
 
@@ -49,7 +54,15 @@ def _clamp_limit(limit: int) -> int:
         "for efficient matching engine polling."
     ),
 )
-async def create_order(data: OrderCreate, repo: OrdersRepoDep) -> OrderRead:
+async def create_order(
+    data: OrderCreate,
+    repo: OrdersRepoDep,
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+) -> OrderRead:
+    user = svc.get_current_user(token)
+    if data.user_id != user.user_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
     timestamp = int(time.time() * 1000000)
     repo.insert_pending(data, timestamp)
     return OrderRead(
@@ -109,7 +122,9 @@ async def patch_order_status(
         )
     old_key, data = repo.resolve_pending_or_partial(ticker, timestamp)
     if old_key is None or data is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Order not found"
+        )
     key_parts = parse_row_key(old_key)
     current = key_parts[1] if len(key_parts) >= 2 else ""
     qty = decode_float(data.get(COL_QTY, b"\x00" * 8))
@@ -129,7 +144,9 @@ async def patch_order_status(
         quantity=qty,
         limit_price=decode_float(data.get(COL_LIMIT_PRICE, b"\x00" * 8)),
         filled_qty=body.filled_qty,
-        avg_fill_price=body.avg_fill_price if body.avg_fill_price is not None else (decode_float(existing_avg) if existing_avg is not None else None),
+        avg_fill_price=body.avg_fill_price
+        if body.avg_fill_price is not None
+        else (decode_float(existing_avg) if existing_avg is not None else None),
     )
     repo.replace_row(old_key, new_key, payload)
     read_back = repo.read(new_key)
@@ -151,6 +168,8 @@ async def get_order(
     ticker: str,
     timestamp: int,
     repo: OrdersRepoDep,
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
 ) -> OrderRead:
     if ticker == "" or timestamp <= 0:
         raise HTTPException(
@@ -158,11 +177,16 @@ async def get_order(
             detail="ticker and timestamp are required",
         )
 
+    user = svc.get_current_user(token)
     row_key, data = repo.resolve_pending_or_partial(ticker, timestamp)
     if row_key is None or data is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found",
+        )
+    if decode_string(data.get(COL_USER_ID, b"")) != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your order"
         )
 
     return read_order_model(row_key, data)
@@ -178,6 +202,8 @@ async def delete_order(
     ticker: str,
     timestamp: int,
     repo: OrdersRepoDep,
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
 ) -> None:
     if ticker == "" or timestamp <= 0:
         raise HTTPException(
@@ -185,11 +211,16 @@ async def delete_order(
             detail="ticker and timestamp are required",
         )
 
+    user = svc.get_current_user(token)
     row_key, data = repo.resolve_pending_or_partial(ticker, timestamp)
     if row_key is None or data is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Order not found",
+        )
+    if decode_string(data.get(COL_USER_ID, b"")) != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your order"
         )
 
     repo.delete(row_key)

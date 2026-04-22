@@ -19,9 +19,19 @@ type WatchlistsHandler struct {
 
 // GetWatchlist handles GET /watchlists/{u_id}
 func (h *WatchlistsHandler) GetWatchlist(w http.ResponseWriter, r *http.Request) {
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	uid := r.PathValue("u_id")
 	if uid == "" {
 		writeError(w, http.StatusBadRequest, "Invalid user ID")
+		return
+	}
+	if uid != userID {
+		writeError(w, http.StatusForbidden, "Not your watchlist")
 		return
 	}
 
@@ -66,9 +76,19 @@ func (h *WatchlistsHandler) GetWatchlist(w http.ResponseWriter, r *http.Request)
 
 // AddToWatchlist handles POST /watchlists/{u_id}
 func (h *WatchlistsHandler) AddToWatchlist(w http.ResponseWriter, r *http.Request) {
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	uid := r.PathValue("u_id")
 	if uid == "" {
 		writeError(w, http.StatusBadRequest, "Invalid user ID")
+		return
+	}
+	if uid != userID {
+		writeError(w, http.StatusForbidden, "Not your watchlist")
 		return
 	}
 
@@ -131,9 +151,19 @@ func (h *WatchlistsHandler) AddToWatchlist(w http.ResponseWriter, r *http.Reques
 
 // RemoveFromWatchlist handles DELETE /watchlists/{u_id}/{ticker}
 func (h *WatchlistsHandler) RemoveFromWatchlist(w http.ResponseWriter, r *http.Request) {
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+
 	uid := r.PathValue("u_id")
 	if uid == "" {
 		writeError(w, http.StatusBadRequest, "Invalid user ID")
+		return
+	}
+	if uid != userID {
+		writeError(w, http.StatusForbidden, "Not your watchlist")
 		return
 	}
 	ticker := r.PathValue("ticker")

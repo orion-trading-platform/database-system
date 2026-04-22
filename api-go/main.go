@@ -96,11 +96,11 @@ func main() {
 
 	// Accounts
 	accountsH := &handlers.AccountsHandler{Rows: db}
-	r.Get("/accounts/{account_id}/balance", accountsH.GetBalance)
-	r.Patch("/accounts/{account_id}/balance", accountsH.UpdateBalance)
-	r.Post("/accounts/{account_id}/deposit", accountsH.Deposit)
+	r.Patch("/accounts/{account_id}/balance", accountsH.UpdateBalance) // internal: trading engine
+	r.Post("/accounts/{account_id}/deposit", accountsH.Deposit)        // internal: deposit flow
 	r.Group(func(r chi.Router) {
 		r.Use(authH.RequireAuth)
+		r.Get("/accounts/{account_id}/balance", accountsH.GetBalance)
 		r.Delete("/accounts/{account_id}", accountsH.DeleteAccount)
 	})
 
@@ -110,45 +110,58 @@ func main() {
 
 	// Watchlists
 	watchlistsH := &handlers.WatchlistsHandler{Rows: db}
-	r.Get("/watchlists/{u_id}", watchlistsH.GetWatchlist)
-	r.Post("/watchlists/{u_id}", watchlistsH.AddToWatchlist)
-	r.Delete("/watchlists/{u_id}/{ticker}", watchlistsH.RemoveFromWatchlist)
+	r.Group(func(r chi.Router) {
+		r.Use(authH.RequireAuth)
+		r.Get("/watchlists/{u_id}", watchlistsH.GetWatchlist)
+		r.Post("/watchlists/{u_id}", watchlistsH.AddToWatchlist)
+		r.Delete("/watchlists/{u_id}/{ticker}", watchlistsH.RemoveFromWatchlist)
+	})
 
 	// Snapshots
 	snapshotsH := &handlers.SnapshotsHandler{Rows: db}
 	r.Get("/snapshots", snapshotsH.GetSnapshots)
-	r.Put("/snapshots", snapshotsH.UpdateSnapshot)
+	r.Put("/snapshots", snapshotsH.UpdateSnapshot) // internal: market data service
 
 	// Market Data
 	marketDataH := &handlers.MarketDataHandler{Rows: db}
-	r.Post("/market-data/ticks", marketDataH.CreateTick)
+	r.Post("/market-data/ticks", marketDataH.CreateTick) // internal: market data ingestion
 	r.Get("/market-data/history", marketDataH.GetHistory)
 
 	// Orders
 	orderRepo := orders.NewRepository(db)
 	ordersH := &handlers.OrdersHandler{Repo: orderRepo}
-	r.Post("/orders", ordersH.CreateOrder)
-	r.Get("/orders/active", ordersH.GetActiveOrders)
-	r.Get("/orders/{ticker}/{timestamp}", ordersH.GetOrder)
-	r.Patch("/orders/{ticker}/{timestamp}/status", ordersH.PatchOrderStatus)
-	r.Delete("/orders/{ticker}/{timestamp}", ordersH.DeleteOrder)
+	r.Get("/orders/active", ordersH.GetActiveOrders)                    // internal: trading engine
+	r.Patch("/orders/{ticker}/{timestamp}/status", ordersH.PatchOrderStatus) // internal: trading engine
+	r.Group(func(r chi.Router) {
+		r.Use(authH.RequireAuth)
+		r.Post("/orders", ordersH.CreateOrder)
+		r.Get("/orders/{ticker}/{timestamp}", ordersH.GetOrder)
+		r.Delete("/orders/{ticker}/{timestamp}", ordersH.DeleteOrder)
+	})
 
 	// Holdings
 	holdingsH := &handlers.HoldingsHandler{Rows: db}
-	r.Get("/holdings/{acc_id}", holdingsH.GetHoldings)
-	r.Put("/holdings/{acc_id}", holdingsH.UpdateHolding)
-	r.Get("/holdings/{acc_id}/{ticker}", holdingsH.GetHolding)
+	r.Put("/holdings/{acc_id}", holdingsH.UpdateHolding) // internal: trading engine
+	r.Group(func(r chi.Router) {
+		r.Use(authH.RequireAuth)
+		r.Get("/holdings/{acc_id}", holdingsH.GetHoldings)
+		r.Get("/holdings/{acc_id}/{ticker}", holdingsH.GetHolding)
+	})
 
 	// Transactions
 	transactionsH := &handlers.TransactionsHandler{Rows: db}
-	r.Post("/transactions", transactionsH.CreateTransaction)
-	r.Get("/transactions", transactionsH.GetTransactions)
+	r.Post("/transactions", transactionsH.CreateTransaction) // internal: trading engine
+	r.Group(func(r chi.Router) {
+		r.Use(authH.RequireAuth)
+		r.Get("/transactions", transactionsH.GetTransactions)
+	})
 
 	// Ledger API
 	ledgerRepo := &ledger.Repository{DB: db}
 	ledgerSvc := &ledger.Service{Store: ledgerRepo}
-	ledgerH := &handlers.LedgerHandler{Svc: ledgerSvc}
+	ledgerH := &handlers.LedgerHandler{Svc: ledgerSvc, Rows: db}
 	r.Route("/api/ledger", func(r chi.Router) {
+		r.Use(authH.RequireAuth)
 		r.Get("/summary", ledgerH.GetSummary)
 		r.Get("/history", ledgerH.GetHistory)
 		r.Get("/activity", ledgerH.GetActivity)

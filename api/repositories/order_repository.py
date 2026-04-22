@@ -152,7 +152,7 @@ class BigtableOrdersRepository:
 
     def read(self, row_key: bytes) -> dict[str, bytes] | None:
         return read_row(TABLE_ORDERS, row_key)
-    
+
     def delete(self, row_key: bytes) -> None:
         delete_row(TABLE_ORDERS, row_key)
 

@@ -53,7 +53,9 @@ def salt_prefix(account_id: str) -> str:
 
 def summary_key(account_id: str, start_date: str, end_date: str) -> bytes:
     # Use create_row_key for consistent padding of account_id
-    return create_row_key("S", salt_prefix(account_id), account_id, start_date, end_date)
+    return create_row_key(
+        "S", salt_prefix(account_id), account_id, start_date, end_date
+    )
 
 
 def activity_prefix(account_id: str) -> bytes:

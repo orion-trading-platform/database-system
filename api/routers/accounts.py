@@ -44,8 +44,13 @@ def _data_to_balance(account_id: str, data: dict) -> BalanceRead:
     summary="Get account balance",
     description="Retrieve the current balance for a trading account.",
 )
-async def get_balance(account_id: str) -> BalanceRead:
+async def get_balance(
+    account_id: str,
+    token: str = Depends(_oauth2_scheme),
+    svc: AuthService = Depends(get_auth_service),
+) -> BalanceRead:
     """Get account balance."""
+    user = svc.get_current_user(token)
     account_key = create_row_key("account", account_id)
     data = read_row(TABLE_ACCOUNTS, account_key)
 
@@ -53,6 +58,10 @@ async def get_balance(account_id: str) -> BalanceRead:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Account not found",
+        )
+    if decode_string(data.get("user_id", b"")) != user.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your account"
         )
 
     return _data_to_balance(account_id, data)
@@ -194,8 +203,12 @@ async def delete_account(
     account_key = create_row_key("account", account_id)
     data = read_row(TABLE_ACCOUNTS, account_key)
     if not data:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
+        )
     if decode_string(data.get("user_id", b"")) != user.user_id:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your account")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Not your account"
+        )
     delete_row(TABLE_ACCOUNTS, account_key)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

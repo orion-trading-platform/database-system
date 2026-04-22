@@ -67,8 +67,10 @@ def _write_activity(account_id: str, activity_id: str, ts_iso: str, **cols) -> N
 
 
 class TestLedgerSummary:
-    def test_summary_zeros_when_missing(self, client):
-        r = client.get(
+    def test_summary_zeros_when_missing(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("nope", uid)
+        r = authed_client.get(
             "/api/ledger/summary",
             params={
                 "account_id": "nope",
@@ -81,7 +83,9 @@ class TestLedgerSummary:
         assert d["netPL"] == 0.0
         assert d["buyingPower"] == 0.0
 
-    def test_summary_materialized_row(self, client):
+    def test_summary_materialized_row(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("acc1", uid)
         _write_summary(
             "acc1",
             "2025-01-01",
@@ -89,7 +93,7 @@ class TestLedgerSummary:
             net_pl=42.5,
             cash_balance=100.0,
         )
-        r = client.get(
+        r = authed_client.get(
             "/api/ledger/summary",
             params={
                 "account_id": "acc1",
@@ -104,7 +108,9 @@ class TestLedgerSummary:
 
 
 class TestLedgerActivity:
-    def test_list_filter_sort_page(self, client):
+    def test_list_filter_sort_page(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("a1", uid)
         _write_activity(
             "a1",
             "x1",
@@ -122,7 +128,7 @@ class TestLedgerActivity:
             status="COMPLETED",
             fee=0.0,
         )
-        r = client.get(
+        r = authed_client.get(
             "/api/ledger/activity",
             params={
                 "account_id": "a1",
@@ -141,8 +147,10 @@ class TestLedgerActivity:
         assert len(d["items"]) == 1
         assert d["items"][0]["id"] == "x1"
 
-    def test_invalid_sort(self, client):
-        r = client.get(
+    def test_invalid_sort(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("a1", uid)
+        r = authed_client.get(
             "/api/ledger/activity",
             params={
                 "account_id": "a1",
@@ -153,7 +161,9 @@ class TestLedgerActivity:
         )
         assert r.status_code == 400
 
-    def test_detail_by_id(self, client):
+    def test_detail_by_id(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("a2", uid)
         _write_activity(
             "a2",
             "act-9",
@@ -163,19 +173,21 @@ class TestLedgerActivity:
             fee=0.5,
             order_type="LIMIT",
         )
-        r = client.get("/api/ledger/activity/act-9")
+        r = authed_client.get("/api/ledger/activity/act-9")
         assert r.status_code == 200
         d = r.json()
         assert d["id"] == "act-9"
         assert d["orderType"] == "LIMIT"
         assert d["fee"] == 0.5
 
-    def test_detail_not_found(self, client):
-        r = client.get("/api/ledger/activity/missing-id")
+    def test_detail_not_found(self, authed_client):
+        r = authed_client.get("/api/ledger/activity/missing-id")
         assert r.status_code == 404
 
-    def test_summary_invalid_date(self, client):
-        r = client.get(
+    def test_summary_invalid_date(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("a", uid)
+        r = authed_client.get(
             "/api/ledger/summary",
             params={
                 "account_id": "a",
@@ -185,8 +197,10 @@ class TestLedgerActivity:
         )
         assert r.status_code == 400
 
-    def test_activity_invalid_end_date(self, client):
-        r = client.get(
+    def test_activity_invalid_end_date(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("a", uid)
+        r = authed_client.get(
             "/api/ledger/activity",
             params={
                 "account_id": "a",
@@ -196,20 +210,26 @@ class TestLedgerActivity:
         )
         assert r.status_code == 400
 
-    def test_detail_orphan_index_returns_404(self, client):
+    def test_detail_orphan_index_returns_404(self, authed_client):
         fake_pk = "L#0000#acc#00000000000000009999#ghost"
         bt.write_row(
             bt.TABLE_LEDGER,
             index_key("orphan"),
             {COL_PK: fake_pk},
         )
-        r = client.get("/api/ledger/activity/orphan")
+        r = authed_client.get("/api/ledger/activity/orphan")
         assert r.status_code == 404
 
-    def test_activity_default_sort_newest_first(self, client):
-        _write_activity("srt", "older", "2025-01-01T12:00:00Z", type="X", status="S", fee=0.0)
-        _write_activity("srt", "newer", "2025-01-10T12:00:00Z", type="X", status="S", fee=0.0)
-        r = client.get(
+    def test_activity_default_sort_newest_first(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("srt", uid)
+        _write_activity(
+            "srt", "older", "2025-01-01T12:00:00Z", type="X", status="S", fee=0.0
+        )
+        _write_activity(
+            "srt", "newer", "2025-01-10T12:00:00Z", type="X", status="S", fee=0.0
+        )
+        r = authed_client.get(
             "/api/ledger/activity",
             params={
                 "account_id": "srt",
@@ -223,9 +243,13 @@ class TestLedgerActivity:
         assert items[0]["id"] == "newer"
         assert items[1]["id"] == "older"
 
-    def test_activity_page_beyond_last(self, client):
-        _write_activity("pg", "only", "2025-01-05T12:00:00Z", type="T", status="S", fee=0.0)
-        r = client.get(
+    def test_activity_page_beyond_last(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("pg", uid)
+        _write_activity(
+            "pg", "only", "2025-01-05T12:00:00Z", type="T", status="S", fee=0.0
+        )
+        r = authed_client.get(
             "/api/ledger/activity",
             params={
                 "account_id": "pg",
@@ -242,8 +266,10 @@ class TestLedgerActivity:
 
 
 class TestLedgerHistory:
-    def test_history_empty(self, client):
-        r = client.get(
+    def test_history_empty(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
+        seed_account("empty_acc", uid)
+        r = authed_client.get(
             "/api/ledger/history",
             params={
                 "account_id": "empty_acc",
@@ -256,16 +282,16 @@ class TestLedgerHistory:
         assert d["accountId"] == "empty_acc"
         assert d["history"] == []
 
-    def test_history_chronological_sorting(self, client):
+    def test_history_chronological_sorting(self, authed_client, registered_user, seed_account):
+        uid, _ = registered_user
         acc = "sort_acc"
-        # Write summaries out of order
+        seed_account(acc, uid)
         _write_summary(acc, "2025-01-05", "2025-01-05", account_value=500.0)
         _write_summary(acc, "2025-01-01", "2025-01-01", account_value=100.0)
         _write_summary(acc, "2025-01-10", "2025-01-10", account_value=1000.0)
-        # Write a non-daily summary (should be ignored)
         _write_summary(acc, "2025-01-01", "2025-01-10", account_value=9999.0)
 
-        r = client.get(
+        r = authed_client.get(
             "/api/ledger/history",
             params={
                 "account_id": acc,

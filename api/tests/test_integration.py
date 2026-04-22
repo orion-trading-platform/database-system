@@ -113,12 +113,14 @@ class TestTradingFlow:
         assert snapshots.status_code == 200
         assert len(snapshots.json()["snapshots"]) >= 1
 
-    def test_portfolio_management_flow(self, client):
+    def test_portfolio_management_flow(self, authed_client, registered_user, seed_account):
         """Test flow: deposit -> trade -> check holdings -> view transactions."""
+        uid, _ = registered_user
         account_id = "TEST_ACC_001"
+        seed_account(account_id, uid)
 
-        # 1. Record initial deposit
-        deposit = client.post(
+        # 1. Record initial deposit (internal endpoint, no auth needed)
+        deposit = authed_client.post(
             "/transactions",
             json={
                 "account_id": account_id,
@@ -129,8 +131,8 @@ class TestTradingFlow:
         )
         assert deposit.status_code == 201
 
-        # 2. Execute a trade and update holdings.
-        holding = client.put(
+        # 2. Execute a trade and update holdings (internal endpoint)
+        holding = authed_client.put(
             f"/holdings/{account_id}",
             json={
                 "ticker": "AAPL",
@@ -140,8 +142,8 @@ class TestTradingFlow:
         )
         assert holding.status_code == 200
 
-        # 3. Record trade transaction
-        trade = client.post(
+        # 3. Record trade transaction (internal endpoint)
+        trade = authed_client.post(
             "/transactions",
             json={
                 "account_id": account_id,
@@ -152,16 +154,16 @@ class TestTradingFlow:
         )
         assert trade.status_code == 201
 
-        # 4. Check holdings
-        portfolio = client.get(f"/holdings/{account_id}")
+        # 4. Check holdings (user-facing, auth required)
+        portfolio = authed_client.get(f"/holdings/{account_id}")
         assert portfolio.status_code == 200
         holdings = portfolio.json()["holdings"]
         assert len(holdings) == 1
         assert holdings[0]["ticker"] == "AAPL"
         assert holdings[0]["quantity"] == 50.0
 
-        # 5. Check transaction history
-        transactions = client.get(f"/transactions?account_id={account_id}")
+        # 5. Check transaction history (user-facing, auth required)
+        transactions = authed_client.get(f"/transactions?account_id={account_id}")
         assert transactions.status_code == 200
         assert len(transactions.json()["transactions"]) == 2
 
