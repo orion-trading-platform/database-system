@@ -1,0 +1,46 @@
+# Cloud Build: build -> push -> deploy to Cloud Run in one command.
+# Run from api-go/:
+#   gcloud builds submit --config=cloudbuild.yaml \
+#     --substitutions=_REGION=us-south1,_BIGTABLE_INSTANCE_ID=my-instance,_SERVICE_ACCOUNT=trading-api-run@PROJECT.iam.gserviceaccount.com
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: ['build', '--platform', 'linux/amd64', '-t', '${_IMAGE}', '.']
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ['push', '${_IMAGE}']
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE_NAME}
+      - --image=${_IMAGE}
+      - --region=${_REGION}
+      - --service-account=${_SERVICE_ACCOUNT}
+      - --allow-unauthenticated
+      - --set-env-vars=USE_LOCAL_DB=false,BIGTABLE_PROJECT_ID=${_BIGTABLE_PROJECT_ID},BIGTABLE_INSTANCE_ID=${_BIGTABLE_INSTANCE_ID},FROM_EMAIL=${_FROM_EMAIL},RESET_PASSWORD_URL=${_RESET_PASSWORD_URL}
+      - --set-secrets=ACCESS_SECRET_KEY=access-secret-key:latest,REFRESH_SECRET_KEY=refresh-secret-key:latest,RESEND_API_KEY=resend-api-key:latest,RECAPTCHA_SECRET_KEY=recaptcha-secret-key:latest
+
+images:
+  - ${_IMAGE}
+
+substitutions:
+  _SERVICE_NAME: api-go
+  _REGION: us-south1
+  _ARTIFACT_LOCATION: us-central1
+  _ARTIFACT_REPO: cloud-run-source-deploy
+  _IMAGE: ${_ARTIFACT_LOCATION}-docker.pkg.dev/${PROJECT_ID}/${_ARTIFACT_REPO}/${_SERVICE_NAME}:latest
+  _BIGTABLE_PROJECT_ID: ''
+  _BIGTABLE_INSTANCE_ID: ''
+  _SERVICE_ACCOUNT: ''
+  _FROM_EMAIL: noreply@send.oriontrading.pro
+  _RESET_PASSWORD_URL: ''
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  substitutionOption: ALLOW_LOOSE
+  dynamicSubstitutions: true
