@@ -60,6 +60,24 @@ func (s *stubRows) WriteRow(_ context.Context, tableName, rowKey string, data ma
 	return nil
 }
 
+func (s *stubRows) WriteRowRaw(_ context.Context, tableName, rowKey string, data map[string][]byte) error {
+	s.writes++
+	if s.writeErr != nil {
+		return s.writeErr
+	}
+	if s.reads == nil {
+		s.reads = make(map[string]map[string][]byte)
+	}
+	cells := make(map[string][]byte, len(data))
+	for q, v := range data {
+		cp := make([]byte, len(v))
+		copy(cp, v)
+		cells[q] = cp
+	}
+	s.reads[stubKey(tableName, rowKey)] = cells
+	return nil
+}
+
 func (s *stubRows) DeleteRow(_ context.Context, tableName, rowKey string) error {
 	s.deletes++
 	if s.reads != nil {
