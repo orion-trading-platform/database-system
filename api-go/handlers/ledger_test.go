@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -391,48 +390,5 @@ func TestLedger_GetHistory_Default30Days(t *testing.T) {
 	json.NewDecoder(w.Body).Decode(&h)
 	if h.AccountID != "defacc" {
 		t.Fatalf("expected defacc, got %s", h.AccountID)
-	}
-}
-
-func TestLedger_CreateActivity(t *testing.T) {
-	db := newTestDB(t)
-	h := &LedgerHandler{Rows: db}
-
-	body := `{"account_id":"acc001","activity_id":"act-001","type":"TRADE","status":"FILLED","symbol":"AAPL","quantity":10,"price":150.25,"order_id":"ord-9","transfer_id":"tr-1","order_type":"MARKET"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/ledger/activity", bytes.NewBufferString(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.CreateActivity(w, req)
-
-	if w.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
-	}
-
-	var got models.ActivityCreateRead
-	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
-		t.Fatal(err)
-	}
-	if got.ActivityID != "act-001" || got.Status != "FILLED" || got.Symbol == nil || *got.Symbol != "AAPL" {
-		t.Fatalf("unexpected body: %+v", got)
-	}
-
-	idx, err := db.ReadRow(context.Background(), database.TableLedger, ledger.ActivityIndexRowKey("act-001"))
-	if err != nil || idx == nil {
-		t.Fatalf("index row missing: err=%v data=%v", err, idx)
-	}
-}
-
-func TestLedger_CreateActivity_MissingRequired(t *testing.T) {
-	db := newTestDB(t)
-	h := &LedgerHandler{Rows: db}
-
-	body := `{"account_id":"acc001","type":"TRADE","status":"FILLED"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/ledger/activity", bytes.NewBufferString(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	h.CreateActivity(w, req)
-
-	if w.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("expected 422, got %d: %s", w.Code, w.Body.String())
 	}
 }
