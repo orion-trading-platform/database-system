@@ -193,52 +193,47 @@ type PortfolioRead struct {
 }
 
 type TransactionCreate struct {
-	AccountID     string  `json:"account_id"`
-	Type          string  `json:"type"`
-	Amount        float64 `json:"amount"`
-	TransactionID string  `json:"transaction_id"`
-	FailureReason *string `json:"failure_reason,omitempty"`
+	AccountID     string   `json:"account_id"`
+	Type          string   `json:"type"`
+	Amount        float64  `json:"amount"`
+	TransactionID string   `json:"transaction_id"`
+	FailureReason *string  `json:"failure_reason,omitempty"`
+	Status        *string  `json:"status,omitempty"`
+	Symbol        *string  `json:"symbol,omitempty"`
+	Quantity      *float64 `json:"quantity,omitempty"`
+	Price         *float64 `json:"price,omitempty"`
+	OrderID       *string  `json:"order_id,omitempty"`
+	TransferID    *string  `json:"transfer_id,omitempty"`
+	OrderType     *string  `json:"order_type,omitempty"`
 }
 
 type TransactionRead struct {
-	AccountID     string  `json:"account_id"`
-	Timestamp     int64   `json:"timestamp"`
-	Type          string  `json:"type"`
-	Amount        float64 `json:"amount"`
-	TransactionID string  `json:"transaction_id"`
+	AccountID     string   `json:"account_id"`
+	Timestamp     int64    `json:"timestamp"`
+	Type          string   `json:"type"`
+	Amount        float64  `json:"amount"`
+	TransactionID string   `json:"transaction_id"`
+	Status        *string  `json:"status,omitempty"`
+	Symbol        *string  `json:"symbol,omitempty"`
+	Quantity      *float64 `json:"quantity,omitempty"`
+	Price         *float64 `json:"price,omitempty"`
+	OrderID       *string  `json:"order_id,omitempty"`
+	TransferID    *string  `json:"transfer_id,omitempty"`
+	OrderType     *string  `json:"order_type,omitempty"`
+}
+
+type TransactionSettle struct {
+	AccountID     string   `json:"account_id"`
+	OrderID       string   `json:"order_id"`
+	Status        string   `json:"status"`
+	Price         *float64 `json:"price,omitempty"`
+	FailureReason *string  `json:"failure_reason,omitempty"`
 }
 
 type TransactionList struct {
 	AccountID    string            `json:"account_id"`
 	Transactions []TransactionRead `json:"transactions"`
 	Total        int               `json:"total"`
-}
-
-type ActivityCreate struct {
-	AccountID  string   `json:"account_id"`
-	ActivityID string   `json:"activity_id"`
-	Type       string   `json:"type"`
-	Status     string   `json:"status"`
-	Symbol     *string  `json:"symbol,omitempty"`
-	Quantity   *float64 `json:"quantity,omitempty"`
-	Price      *float64 `json:"price,omitempty"`
-	OrderID    *string  `json:"order_id,omitempty"`
-	TransferID *string  `json:"transfer_id,omitempty"`
-	OrderType  *string  `json:"order_type,omitempty"`
-}
-
-type ActivityCreateRead struct {
-	AccountID  string   `json:"account_id"`
-	Timestamp  int64    `json:"timestamp"`
-	ActivityID string   `json:"activity_id"`
-	Type       string   `json:"type"`
-	Status     string   `json:"status"`
-	Symbol     *string  `json:"symbol,omitempty"`
-	Quantity   *float64 `json:"quantity,omitempty"`
-	Price      *float64 `json:"price,omitempty"`
-	OrderID    *string  `json:"order_id,omitempty"`
-	TransferID *string  `json:"transfer_id,omitempty"`
-	OrderType  *string  `json:"order_type,omitempty"`
 }
 
 // LedgerSummary is P&L and cash metrics for a date range.
