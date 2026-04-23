@@ -30,3 +30,6 @@ const (
 
 // Value stored in ColSource for POST /transactions rows.
 const TransactionsAPISource = "transactions_api"
+
+// Value stored in ColSource for POST /api/ledger/activity rows.
+const ActivitiesAPISource = "activities_api"
