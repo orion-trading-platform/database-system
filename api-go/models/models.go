@@ -214,6 +214,33 @@ type TransactionList struct {
 	Total        int               `json:"total"`
 }
 
+type ActivityCreate struct {
+	AccountID  string   `json:"account_id"`
+	ActivityID string   `json:"activity_id"`
+	Type       string   `json:"type"`
+	Status     string   `json:"status"`
+	Symbol     *string  `json:"symbol,omitempty"`
+	Quantity   *float64 `json:"quantity,omitempty"`
+	Price      *float64 `json:"price,omitempty"`
+	OrderID    *string  `json:"order_id,omitempty"`
+	TransferID *string  `json:"transfer_id,omitempty"`
+	OrderType  *string  `json:"order_type,omitempty"`
+}
+
+type ActivityCreateRead struct {
+	AccountID  string   `json:"account_id"`
+	Timestamp  int64    `json:"timestamp"`
+	ActivityID string   `json:"activity_id"`
+	Type       string   `json:"type"`
+	Status     string   `json:"status"`
+	Symbol     *string  `json:"symbol,omitempty"`
+	Quantity   *float64 `json:"quantity,omitempty"`
+	Price      *float64 `json:"price,omitempty"`
+	OrderID    *string  `json:"order_id,omitempty"`
+	TransferID *string  `json:"transfer_id,omitempty"`
+	OrderType  *string  `json:"order_type,omitempty"`
+}
+
 // LedgerSummary is P&L and cash metrics for a date range.
 type LedgerSummary struct {
 	NetPL        float64 `json:"netPL"`
