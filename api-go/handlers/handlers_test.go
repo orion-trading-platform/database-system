@@ -1477,6 +1477,35 @@ func TestSettleTransaction_IgnoresNonPendingAndWrongOrderID(t *testing.T) {
 	}
 }
 
+func TestCreateTransactionAcceptsPending(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+
+	body := `{"account_id":"acc1","type":"TRADE","amount":1502.5,"transaction_id":"tx-pend",` +
+		`"status":"PENDING","symbol":"AAPL","quantity":10,"price":150.25,"order_id":"ord-p"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var got models.TransactionRead
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status == nil || *got.Status != "PENDING" {
+		t.Errorf("response status = %v, want PENDING", got.Status)
+	}
+
+	pk, _ := (&ledger.Repository{DB: db}).ResolveActivityPrimaryKey(context.Background(), "tx-pend")
+	row, _ := db.ReadRow(context.Background(), database.TableLedger, pk)
+	if s := database.DecodeString(row[ledger.ColStatus]); s != "PENDING" {
+		t.Errorf("stored status = %q, want PENDING", s)
+	}
+}
+
 func TestCreateTransactionDefaultStatusWhenOmitted(t *testing.T) {
 	db := newTestDB(t)
 	h := &TransactionsHandler{Rows: db}
