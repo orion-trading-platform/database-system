@@ -1335,7 +1335,7 @@ func TestSettleTransaction_CompletesPendingTrade(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	h.CreateTransaction(httptest.NewRecorder(), req)
 
-	settle := `{"account_id":"acc1","order_id":"ord-1","status":"COMPLETED","price":151.00}`
+	settle := `{"account_id":"acc1","order_id":"ord-1","status":"COMPLETED","price":151.00,"amount":1510.00}`
 	req = httptest.NewRequest(http.MethodPatch, "/transactions", bytes.NewBufferString(settle))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -1358,6 +1358,9 @@ func TestSettleTransaction_CompletesPendingTrade(t *testing.T) {
 	if got.Price == nil || *got.Price != 151.00 {
 		t.Errorf("price = %v, want 151.00", got.Price)
 	}
+	if got.Amount != 1510.00 {
+		t.Errorf("amount = %v, want 1510.00", got.Amount)
+	}
 	if got.Symbol == nil || *got.Symbol != "AAPL" {
 		t.Errorf("symbol should carry through, got %v", got.Symbol)
 	}
@@ -1370,11 +1373,40 @@ func TestSettleTransaction_CompletesPendingTrade(t *testing.T) {
 	if p := database.DecodeFloat(row[ledger.ColPrice]); p != 151.00 {
 		t.Errorf("stored price = %v, want 151.00", p)
 	}
+	if a := database.DecodeFloat(row[ledger.ColAmount]); a != 1510.00 {
+		t.Errorf("stored amount = %v, want 1510.00", a)
+	}
 	if s := database.DecodeString(row[ledger.ColSymbol]); s != "AAPL" {
 		t.Errorf("stored symbol lost: %q", s)
 	}
 	if s := database.DecodeString(row[ledger.ColOrderID]); s != "ord-1" {
 		t.Errorf("stored order_id lost: %q", s)
+	}
+}
+
+func TestSettleTransaction_AmountOmittedPreservesPrevious(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+
+	pending := `{"account_id":"acc1","type":"TRADE","amount":1502.5,"transaction_id":"tx-p",` +
+		`"status":"PENDING","quantity":10,"price":150.25,"order_id":"ord-p"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(pending))
+	req.Header.Set("Content-Type", "application/json")
+	h.CreateTransaction(httptest.NewRecorder(), req)
+
+	settle := `{"account_id":"acc1","order_id":"ord-p","status":"COMPLETED"}`
+	req = httptest.NewRequest(http.MethodPatch, "/transactions", bytes.NewBufferString(settle))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.SettleTransaction(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var list models.TransactionList
+	json.NewDecoder(w.Body).Decode(&list)
+	if list.Transactions[0].Amount != 1502.5 {
+		t.Errorf("amount = %v, want 1502.5 (preserved)", list.Transactions[0].Amount)
 	}
 }
 

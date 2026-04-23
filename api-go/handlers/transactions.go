@@ -180,6 +180,9 @@ func (h *TransactionsHandler) SettleTransaction(w http.ResponseWriter, r *http.R
 		if req.Price != nil {
 			merged[ledger.ColPrice] = database.EncodeFloat(*req.Price)
 		}
+		if req.Amount != nil {
+			merged[ledger.ColAmount] = database.EncodeFloat(*req.Amount)
+		}
 		if failureReason != "" {
 			merged[ledger.ColFailureReason] = database.EncodeString(failureReason)
 		}
@@ -192,7 +195,7 @@ func (h *TransactionsHandler) SettleTransaction(w http.ResponseWriter, r *http.R
 			AccountID:     accountID,
 			Timestamp:     database.ReverseTimestamp(revTS),
 			Type:          "TRADE",
-			Amount:        database.DecodeFloat(row.Data[ledger.ColAmount]),
+			Amount:        database.DecodeFloat(merged[ledger.ColAmount]),
 			TransactionID: actID,
 			Status:        &status,
 			OrderID:       &orderID,

@@ -227,6 +227,7 @@ type TransactionSettle struct {
 	OrderID       string   `json:"order_id"`
 	Status        string   `json:"status"`
 	Price         *float64 `json:"price,omitempty"`
+	Amount        *float64 `json:"amount,omitempty"`
 	FailureReason *string  `json:"failure_reason,omitempty"`
 }
 
