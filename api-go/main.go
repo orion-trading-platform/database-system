@@ -157,7 +157,8 @@ func main() {
 
 	// Transactions
 	transactionsH := &handlers.TransactionsHandler{Rows: db}
-	r.Post("/transactions", transactionsH.CreateTransaction) // internal: trading engine
+	r.Post("/transactions", transactionsH.CreateTransaction)    // internal: trading engine
+	r.Patch("/transactions", transactionsH.SettleTransaction)   // internal: trading engine
 	r.Group(func(r chi.Router) {
 		r.Use(authH.RequireAuth)
 		r.Get("/transactions", transactionsH.GetTransactions)
@@ -168,14 +169,11 @@ func main() {
 	ledgerSvc := &ledger.Service{Store: ledgerRepo}
 	ledgerH := &handlers.LedgerHandler{Svc: ledgerSvc, Rows: db}
 	r.Route("/api/ledger", func(r chi.Router) {
-		r.Post("/activity", ledgerH.CreateActivity) // internal: trading engine
-		r.Group(func(r chi.Router) {
-			r.Use(authH.RequireAuth)
-			r.Get("/summary", ledgerH.GetSummary)
-			r.Get("/history", ledgerH.GetHistory)
-			r.Get("/activity", ledgerH.GetActivity)
-			r.Get("/activity/{id}", ledgerH.GetActivityByID)
-		})
+		r.Use(authH.RequireAuth)
+		r.Get("/summary", ledgerH.GetSummary)
+		r.Get("/history", ledgerH.GetHistory)
+		r.Get("/activity", ledgerH.GetActivity)
+		r.Get("/activity/{id}", ledgerH.GetActivityByID)
 	})
 
 	addr := ":" + cfg.Port

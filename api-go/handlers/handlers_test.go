@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"trading-platform-api-go/database"
+	"trading-platform-api-go/ledger"
 	"trading-platform-api-go/models"
 	"trading-platform-api-go/orders"
 )
@@ -1264,6 +1265,203 @@ func TestCreateTransactionInvalidTypeStillRejected(t *testing.T) {
 	h.CreateTransaction(w, req)
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("expected 422 for REFUND, got %d", w.Code)
+	}
+}
+
+func TestCreateTransactionPersistsOrderFields(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+
+	body := `{"account_id":"acc001","type":"TRADE","amount":1502.50,"transaction_id":"tx-ord-1",` +
+		`"status":"FILLED","symbol":"AAPL","quantity":10,"price":150.25,` +
+		`"order_id":"ord-9","transfer_id":"tr-1","order_type":"MARKET"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var got models.TransactionRead
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status == nil || *got.Status != "FILLED" {
+		t.Errorf("status: want FILLED, got %v", got.Status)
+	}
+	if got.Symbol == nil || *got.Symbol != "AAPL" {
+		t.Errorf("symbol: want AAPL, got %v", got.Symbol)
+	}
+	if got.OrderID == nil || *got.OrderID != "ord-9" {
+		t.Errorf("order_id: want ord-9, got %v", got.OrderID)
+	}
+	if got.OrderType == nil || *got.OrderType != "MARKET" {
+		t.Errorf("order_type: want MARKET, got %v", got.OrderType)
+	}
+
+	pk, err := (&ledger.Repository{DB: db}).ResolveActivityPrimaryKey(context.Background(), "tx-ord-1")
+	if err != nil || pk == "" {
+		t.Fatalf("resolve pk: err=%v pk=%q", err, pk)
+	}
+	row, err := db.ReadRow(context.Background(), database.TableLedger, pk)
+	if err != nil || row == nil {
+		t.Fatalf("read row: err=%v data=%v", err, row)
+	}
+	if s := database.DecodeString(row[ledger.ColSymbol]); s != "AAPL" {
+		t.Errorf("stored symbol = %q, want AAPL", s)
+	}
+	if s := database.DecodeString(row[ledger.ColStatus]); s != "FILLED" {
+		t.Errorf("stored status = %q, want FILLED", s)
+	}
+	if s := database.DecodeString(row[ledger.ColOrderID]); s != "ord-9" {
+		t.Errorf("stored order_id = %q, want ord-9", s)
+	}
+	if s := database.DecodeString(row[ledger.ColOrderType]); s != "MARKET" {
+		t.Errorf("stored order_type = %q, want MARKET", s)
+	}
+	if q := database.DecodeFloat(row[ledger.ColQuantity]); q != 10 {
+		t.Errorf("stored quantity = %v, want 10", q)
+	}
+}
+
+func TestSettleTransaction_CompletesPendingTrade(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+
+	pending := `{"account_id":"acc1","type":"TRADE","amount":1502.5,"transaction_id":"tx-1",` +
+		`"status":"PENDING","symbol":"AAPL","quantity":10,"price":150.25,"order_id":"ord-1","order_type":"MARKET"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(pending))
+	req.Header.Set("Content-Type", "application/json")
+	h.CreateTransaction(httptest.NewRecorder(), req)
+
+	settle := `{"account_id":"acc1","order_id":"ord-1","status":"COMPLETED","price":151.00}`
+	req = httptest.NewRequest(http.MethodPatch, "/transactions", bytes.NewBufferString(settle))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.SettleTransaction(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var list models.TransactionList
+	if err := json.NewDecoder(w.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Total != 1 || len(list.Transactions) != 1 {
+		t.Fatalf("expected 1 updated tx, got %d", list.Total)
+	}
+	got := list.Transactions[0]
+	if got.Status == nil || *got.Status != "COMPLETED" {
+		t.Errorf("status = %v, want COMPLETED", got.Status)
+	}
+	if got.Price == nil || *got.Price != 151.00 {
+		t.Errorf("price = %v, want 151.00", got.Price)
+	}
+	if got.Symbol == nil || *got.Symbol != "AAPL" {
+		t.Errorf("symbol should carry through, got %v", got.Symbol)
+	}
+
+	pk, _ := (&ledger.Repository{DB: db}).ResolveActivityPrimaryKey(context.Background(), "tx-1")
+	row, _ := db.ReadRow(context.Background(), database.TableLedger, pk)
+	if s := database.DecodeString(row[ledger.ColStatus]); s != "COMPLETED" {
+		t.Errorf("stored status = %q, want COMPLETED", s)
+	}
+	if p := database.DecodeFloat(row[ledger.ColPrice]); p != 151.00 {
+		t.Errorf("stored price = %v, want 151.00", p)
+	}
+	if s := database.DecodeString(row[ledger.ColSymbol]); s != "AAPL" {
+		t.Errorf("stored symbol lost: %q", s)
+	}
+	if s := database.DecodeString(row[ledger.ColOrderID]); s != "ord-1" {
+		t.Errorf("stored order_id lost: %q", s)
+	}
+}
+
+func TestSettleTransaction_RejectRequiresFailureReason(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+	body := `{"account_id":"a","order_id":"o","status":"REJECTED"}`
+	req := httptest.NewRequest(http.MethodPatch, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.SettleTransaction(w, req)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSettleTransaction_InvalidStatus(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+	body := `{"account_id":"a","order_id":"o","status":"PENDING"}`
+	req := httptest.NewRequest(http.MethodPatch, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.SettleTransaction(w, req)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSettleTransaction_NotFound(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+	body := `{"account_id":"nobody","order_id":"nothing","status":"COMPLETED"}`
+	req := httptest.NewRequest(http.MethodPatch, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.SettleTransaction(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", w.Code)
+	}
+}
+
+func TestSettleTransaction_IgnoresNonPendingAndWrongOrderID(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+
+	// Already-completed trade with same order_id should be ignored.
+	completed := `{"account_id":"acc2","type":"TRADE","amount":100,"transaction_id":"tx-done",` +
+		`"status":"COMPLETED","order_id":"ord-x"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(completed))
+	req.Header.Set("Content-Type", "application/json")
+	h.CreateTransaction(httptest.NewRecorder(), req)
+
+	// Pending trade, but different order_id.
+	otherOrder := `{"account_id":"acc2","type":"TRADE","amount":200,"transaction_id":"tx-other",` +
+		`"status":"PENDING","order_id":"ord-y"}`
+	req = httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(otherOrder))
+	req.Header.Set("Content-Type", "application/json")
+	h.CreateTransaction(httptest.NewRecorder(), req)
+
+	body := `{"account_id":"acc2","order_id":"ord-x","status":"COMPLETED"}`
+	req = httptest.NewRequest(http.MethodPatch, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.SettleTransaction(w, req)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 (no PENDING for ord-x), got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCreateTransactionDefaultStatusWhenOmitted(t *testing.T) {
+	db := newTestDB(t)
+	h := &TransactionsHandler{Rows: db}
+
+	body := `{"account_id":"acc001","type":"DEPOSIT","amount":1000,"transaction_id":"tx-default-1"}`
+	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.CreateTransaction(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
+	}
+
+	pk, _ := (&ledger.Repository{DB: db}).ResolveActivityPrimaryKey(context.Background(), "tx-default-1")
+	row, _ := db.ReadRow(context.Background(), database.TableLedger, pk)
+	if s := database.DecodeString(row[ledger.ColStatus]); s != "COMPLETED" {
+		t.Errorf("stored status = %q, want COMPLETED when omitted", s)
 	}
 }
 
