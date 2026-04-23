@@ -23,6 +23,10 @@ type Store interface {
 	ResolveActivityPrimaryKey(ctx context.Context, activityID string) (string, error)
 	ReadActivityRow(ctx context.Context, primaryKey string) (map[string][]byte, error)
 	ListSummaryRows(ctx context.Context, accountID string) ([]Row, error)
+	// Auxiliary reads used to compute a live summary when no precomputed row exists.
+	ReadAccount(ctx context.Context, accountID string) (map[string][]byte, error)
+	ListHoldings(ctx context.Context, accountID string) ([]Row, error)
+	ReadSnapshot(ctx context.Context, symbol string) (map[string][]byte, error)
 }
 
 // Repository implements Store using *database.DB.
@@ -81,4 +85,29 @@ func (r *Repository) ListSummaryRows(ctx context.Context, accountID string) ([]R
 		out[i] = Row{Key: raw[i].RowKey, Data: raw[i].Data}
 	}
 	return out, nil
+}
+
+// ReadAccount returns the row for the given account id, or nil if it does not exist.
+func (r *Repository) ReadAccount(ctx context.Context, accountID string) (map[string][]byte, error) {
+	return r.DB.ReadRow(ctx, database.TableAccounts, database.CreateRowKey("account", accountID))
+}
+
+// ListHoldings scans all holdings for an account. Row keys match what HoldingsHandler writes
+// (CreateRowKey(accID, symbol)), so we use the same padding here by prefixing with CreateRowKey(accID).
+func (r *Repository) ListHoldings(ctx context.Context, accountID string) ([]Row, error) {
+	prefix := database.CreateRowKey(accountID) + "#"
+	raw, err := r.DB.PrefixScan(ctx, database.TableHoldings, prefix, 1000)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Row, len(raw))
+	for i := range raw {
+		out[i] = Row{Key: raw[i].RowKey, Data: raw[i].Data}
+	}
+	return out, nil
+}
+
+// ReadSnapshot returns the latest market snapshot for a symbol, or nil if none exists.
+func (r *Repository) ReadSnapshot(ctx context.Context, symbol string) (map[string][]byte, error) {
+	return r.DB.ReadRow(ctx, database.TableSnapshots, fmt.Sprintf("snapshot#%s", symbol))
 }

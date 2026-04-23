@@ -12,6 +12,18 @@ import (
 	"trading-platform-api-go/models"
 )
 
+// Account row column written by the accounts/auth flows.
+const accountBalanceCol = "balance"
+
+// Holdings row columns written by holdings.UpdateHolding.
+const (
+	holdingQtyCol   = "qty"
+	holdingBasisCol = "basis"
+)
+
+// Snapshots row column written by snapshots.UpdateSnapshot.
+const snapshotPriceCol = "price"
+
 // Activity list sort query values.
 const (
 	SortTimestampDesc = "timestamp_desc"
@@ -23,16 +35,72 @@ type Service struct {
 	Store Store
 }
 
-// GetSummary returns stored summary metrics; a missing row yields zero values.
+// GetSummary returns stored summary metrics. When no precomputed row exists for the
+// requested window, it falls back to a live snapshot computed from the accounts,
+// holdings, and snapshots tables. The fallback is a point-in-time view (cash,
+// market value, unrealized P&L), not a windowed one: without per-trade lot tracking
+// we cannot derive realized P&L, so it is reported as zero rather than guessed.
 func (s *Service) GetSummary(ctx context.Context, accountID, startDate, endDate string) (models.LedgerSummary, error) {
 	data, err := s.Store.GetSummary(ctx, accountID, startDate, endDate)
 	if err != nil {
 		return models.LedgerSummary{}, err
 	}
-	if data == nil {
-		return models.LedgerSummary{}, nil
+	if data != nil {
+		return DecodeSummary(data), nil
 	}
-	return DecodeSummary(data), nil
+	return s.computeLiveSummary(ctx, accountID)
+}
+
+func (s *Service) computeLiveSummary(ctx context.Context, accountID string) (models.LedgerSummary, error) {
+	acc, err := s.Store.ReadAccount(ctx, accountID)
+	if err != nil {
+		return models.LedgerSummary{}, err
+	}
+	cash := 0.0
+	if acc != nil {
+		cash = database.DecodeFloat(acc[accountBalanceCol])
+	}
+
+	holdings, err := s.Store.ListHoldings(ctx, accountID)
+	if err != nil {
+		return models.LedgerSummary{}, err
+	}
+
+	var marketValue, unrealized float64
+	for _, h := range holdings {
+		parts := strings.Split(h.Key, "#")
+		if len(parts) < 2 {
+			continue
+		}
+		symbol := parts[len(parts)-1]
+		qty := database.DecodeFloat(h.Data[holdingQtyCol])
+		if qty == 0 {
+			continue
+		}
+		basis := database.DecodeFloat(h.Data[holdingBasisCol])
+
+		snap, err := s.Store.ReadSnapshot(ctx, symbol)
+		if err != nil {
+			return models.LedgerSummary{}, err
+		}
+		if snap == nil {
+			// No market price for this symbol — skip so we don't fabricate a value.
+			continue
+		}
+		price := database.DecodeFloat(snap[snapshotPriceCol])
+
+		marketValue += qty * price
+		unrealized += (price - basis) * qty
+	}
+
+	return models.LedgerSummary{
+		NetPL:        unrealized,
+		RealizedPL:   0,
+		UnrealizedPL: unrealized,
+		CashBalance:  cash,
+		AccountValue: cash + marketValue,
+		BuyingPower:  cash,
+	}, nil
 }
 
 // ListActivityQuery holds parameters for an activity list request.

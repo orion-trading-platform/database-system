@@ -227,6 +227,9 @@ type fakeLedgerStore struct {
 	resolvePK   string
 	activityRow map[string][]byte
 	summaries   []Row
+	account     map[string][]byte
+	holdings    []Row
+	snapshots   map[string]map[string][]byte
 }
 
 func (f *fakeLedgerStore) GetSummary(_ context.Context, _, _, _ string) (map[string][]byte, error) {
@@ -249,6 +252,18 @@ func (f *fakeLedgerStore) ListSummaryRows(_ context.Context, _ string) ([]Row, e
 	return f.summaries, nil
 }
 
+func (f *fakeLedgerStore) ReadAccount(_ context.Context, _ string) (map[string][]byte, error) {
+	return f.account, nil
+}
+
+func (f *fakeLedgerStore) ListHoldings(_ context.Context, _ string) ([]Row, error) {
+	return f.holdings, nil
+}
+
+func (f *fakeLedgerStore) ReadSnapshot(_ context.Context, symbol string) (map[string][]byte, error) {
+	return f.snapshots[symbol], nil
+}
+
 func TestService_GetSummary_EmptyStore(t *testing.T) {
 	svc := &Service{Store: &fakeLedgerStore{}}
 	sum, err := svc.GetSummary(context.Background(), "acct", "2025-01-01", "2025-01-07")
@@ -257,6 +272,86 @@ func TestService_GetSummary_EmptyStore(t *testing.T) {
 	}
 	if sum.NetPL != 0 || sum.BuyingPower != 0 {
 		t.Fatalf("nil summary map should decode zeros, got %+v", sum)
+	}
+}
+
+func TestService_GetSummary_FallbackFromLiveState(t *testing.T) {
+	// No precomputed summary → service should compute from accounts + holdings + snapshots.
+	// AAPL: qty 10, basis 100, price 150  → market 1500, unrealized +500
+	// MSFT: qty  5, basis 200, price 180  → market  900, unrealized -100
+	// Cash: 2000. Expected: accountValue=4400, unrealized=400, netPL=400.
+	store := &fakeLedgerStore{
+		account: map[string][]byte{
+			accountBalanceCol: database.EncodeFloat(2000),
+		},
+		holdings: []Row{
+			{Key: "acct#AAPL", Data: map[string][]byte{
+				holdingQtyCol:   database.EncodeFloat(10),
+				holdingBasisCol: database.EncodeFloat(100),
+			}},
+			{Key: "acct#MSFT", Data: map[string][]byte{
+				holdingQtyCol:   database.EncodeFloat(5),
+				holdingBasisCol: database.EncodeFloat(200),
+			}},
+		},
+		snapshots: map[string]map[string][]byte{
+			"AAPL": {snapshotPriceCol: database.EncodeFloat(150)},
+			"MSFT": {snapshotPriceCol: database.EncodeFloat(180)},
+		},
+	}
+	svc := &Service{Store: store}
+	got, err := svc.GetSummary(context.Background(), "acct", "2025-01-01", "2025-01-07")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := models.LedgerSummary{
+		NetPL:        400,
+		RealizedPL:   0,
+		UnrealizedPL: 400,
+		CashBalance:  2000,
+		AccountValue: 4400,
+		BuyingPower:  2000,
+	}
+	if got != want {
+		t.Fatalf("live summary mismatch:\n got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestService_GetSummary_FallbackSkipsMissingSnapshot(t *testing.T) {
+	// Holding for a symbol with no snapshot is skipped; we don't fabricate value.
+	store := &fakeLedgerStore{
+		account: map[string][]byte{accountBalanceCol: database.EncodeFloat(500)},
+		holdings: []Row{
+			{Key: "acct#GHOST", Data: map[string][]byte{
+				holdingQtyCol:   database.EncodeFloat(7),
+				holdingBasisCol: database.EncodeFloat(50),
+			}},
+		},
+		// no snapshot for GHOST
+	}
+	svc := &Service{Store: store}
+	got, err := svc.GetSummary(context.Background(), "acct", "2025-01-01", "2025-01-07")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CashBalance != 500 || got.AccountValue != 500 || got.UnrealizedPL != 0 {
+		t.Fatalf("unpriced holding should be skipped, got %+v", got)
+	}
+}
+
+func TestService_GetSummary_PrecomputedWinsOverLive(t *testing.T) {
+	// When a precomputed summary exists, the live fallback is NOT invoked.
+	store := &fakeLedgerStore{
+		summary: EncodedSummaryCells(models.LedgerSummary{NetPL: 42}),
+		account: map[string][]byte{accountBalanceCol: database.EncodeFloat(99999)},
+	}
+	svc := &Service{Store: store}
+	got, err := svc.GetSummary(context.Background(), "acct", "2025-01-01", "2025-01-07")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NetPL != 42 || got.CashBalance != 0 {
+		t.Fatalf("expected precomputed row, got %+v", got)
 	}
 }
 
