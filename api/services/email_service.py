@@ -19,7 +19,7 @@ _EMAILS_DIR = Path(__file__).parent.parent / "emails"
 
 
 def _load_template(name: str, **replacements: str) -> str:
-    html = (_EMAILS_DIR / f"{name}.html").read_text()
+    html = (_EMAILS_DIR / f"{name}.html").read_text(encoding="utf-8")
     for key, val in replacements.items():
         html = html.replace(f"{{{{{key}}}}}", val)
     return html
