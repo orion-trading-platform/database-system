@@ -34,9 +34,9 @@ class Settings(BaseSettings):
     refresh_secret_key: str = "CHANGE_ME_REFRESH_SECRET"
 
     # Token lifetimes
-    access_token_expire_minutes: int = 15
-    refresh_token_expire_days: int = 30
-    reset_token_expire_minutes: int = 30
+    access_token_expire_minutes: float = 15
+    refresh_token_expire_days: float = 30
+    reset_token_expire_minutes: float = 30
 
     # Email / reset config
     resend_api_key: str | None = None
