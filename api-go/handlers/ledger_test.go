@@ -486,3 +486,71 @@ func TestLedger_GetSummary_EmptyCellsFallsBackToLiveBalance(t *testing.T) {
 		t.Fatalf("expected live cash fallback, got %+v", s)
 	}
 }
+
+func TestLedger_GetSummary_ISOBoundsMatchCalendarDates(t *testing.T) {
+	r, db := newLedgerTestRouter(t)
+	acc := "isocal"
+	seedLedgerAccount(t, db, acc)
+	ctx := context.Background()
+	_ = ledger.WriteMaterializedSummary(ctx, db, acc, "2025-03-10", "2025-03-15", models.LedgerSummary{
+		CashBalance: 555,
+		NetPL:       12.5,
+	})
+
+	decodeSummary := func(urlStr string) models.LedgerSummary {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, ledgerAuthedGET(t, urlStr))
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+		}
+		var out models.LedgerSummary
+		json.NewDecoder(w.Body).Decode(&out)
+		return out
+	}
+	sCal := decodeSummary("/api/ledger/summary?account_id=" + acc + "&startDate=2025-03-10&endDate=2025-03-15")
+	sISO := decodeSummary("/api/ledger/summary?account_id=" + acc +
+		"&startDate=2025-03-10T12:00:00.000Z&endDate=2025-03-15T12:00:00.000Z")
+	if sCal != sISO {
+		t.Fatalf("calendar vs ISO mid-day bounds: %+v vs %+v", sCal, sISO)
+	}
+	if sCal.CashBalance != 555 || sCal.NetPL != 12.5 {
+		t.Fatalf("unexpected summary: %+v", sCal)
+	}
+}
+
+// Range-only materialized summary (start != end) is used by GetSummary but excluded from GetHistory,
+// which only lists daily rows — documents prod behavior when no per-day S# rows exist.
+func TestLedger_GetHistory_EmptyWhenOnlyRangeSummaryExists(t *testing.T) {
+	r, db := newLedgerTestRouter(t)
+	acc := "rangeonly"
+	seedLedgerAccount(t, db, acc)
+	ctx := context.Background()
+	_ = ledger.WriteMaterializedSummary(ctx, db, acc, "2025-06-01", "2025-06-30", models.LedgerSummary{
+		CashBalance: 888,
+		NetPL:       3,
+	})
+
+	req := ledgerAuthedGET(t, "/api/ledger/history?account_id="+acc+"&startDate=2025-06-01&endDate=2025-06-30")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var h models.LedgerHistory
+	json.NewDecoder(w.Body).Decode(&h)
+	if len(h.History) != 0 {
+		t.Fatalf("expected no daily history rows, got %+v", h.History)
+	}
+
+	w2 := httptest.NewRecorder()
+	r.ServeHTTP(w2, ledgerAuthedGET(t, "/api/ledger/summary?account_id="+acc+"&startDate=2025-06-01&endDate=2025-06-30"))
+	if w2.Code != http.StatusOK {
+		t.Fatalf("summary: %d %s", w2.Code, w2.Body.String())
+	}
+	var s models.LedgerSummary
+	json.NewDecoder(w2.Body).Decode(&s)
+	if s.CashBalance != 888 || s.NetPL != 3 {
+		t.Fatalf("summary should use range row, got %+v", s)
+	}
+}

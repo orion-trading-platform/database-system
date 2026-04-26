@@ -149,6 +149,99 @@ class TestLedgerSummary:
         assert d["accountValue"] == pytest.approx(2500.0)
         assert d["realizedPL"] == pytest.approx(0.0)
 
+    def test_summary_short_account_id_reads_padded_materialized_row(
+        self, authed_client, registered_user, seed_account
+    ):
+        """Numeric account_id forms share one row key; materialized summary written for padded id is visible via short id."""
+        uid, _ = registered_user
+        padded = "00001776792641062842"
+        short = "1776792641062842"
+        seed_account(padded, uid)
+        _write_summary(
+            padded,
+            "2026-04-17",
+            "2026-04-24",
+            net_pl=99.0,
+            cash_balance=1000.0,
+        )
+        r = authed_client.get(
+            "/api/ledger/summary",
+            params={
+                "account_id": short,
+                "startDate": "2026-04-17T05:00:00.000Z",
+                "endDate": "2026-04-24T04:59:59.999Z",
+            },
+        )
+        assert r.status_code == 200
+        d = r.json()
+        assert d["netPL"] == pytest.approx(99.0)
+        assert d["cashBalance"] == pytest.approx(1000.0)
+
+    def test_summary_phantom_row_without_metrics_falls_back_live(
+        self, authed_client, registered_user, seed_account
+    ):
+        """Row key exists in Ledger but no metric cells — must not return zeros; use live account balance."""
+        uid, _ = registered_user
+        aid = "phantomsum"
+        seed_account(aid, uid)
+        bt.write_row(
+            bt.TABLE_ACCOUNTS,
+            bt.create_row_key("account", aid),
+            {
+                "user_id": uid,
+                "balance": 1500.0,
+                "currency": "USD",
+                "version": 0,
+            },
+        )
+        bt.write_row(bt.TABLE_LEDGER, summary_key(aid, "2025-01-01", "2025-01-07"), {})
+        r = authed_client.get(
+            "/api/ledger/summary",
+            params={
+                "account_id": aid,
+                "startDate": "2025-01-01",
+                "endDate": "2025-01-07",
+            },
+        )
+        assert r.status_code == 200
+        d = r.json()
+        assert d["cashBalance"] == pytest.approx(1500.0)
+        assert d["accountValue"] == pytest.approx(1500.0)
+
+    def test_summary_iso_midday_bounds_match_calendar(
+        self, authed_client, registered_user, seed_account
+    ):
+        uid, _ = registered_user
+        aid = "isocal"
+        seed_account(aid, uid)
+        _write_summary(
+            aid,
+            "2025-03-10",
+            "2025-03-15",
+            net_pl=12.5,
+            cash_balance=555.0,
+        )
+        r1 = authed_client.get(
+            "/api/ledger/summary",
+            params={
+                "account_id": aid,
+                "startDate": "2025-03-10",
+                "endDate": "2025-03-15",
+            },
+        )
+        r2 = authed_client.get(
+            "/api/ledger/summary",
+            params={
+                "account_id": aid,
+                "startDate": "2025-03-10T12:00:00.000Z",
+                "endDate": "2025-03-15T12:00:00.000Z",
+            },
+        )
+        assert r1.status_code == 200 and r2.status_code == 200
+        d1, d2 = r1.json(), r2.json()
+        for k in d1:
+            assert d1[k] == pytest.approx(d2[k]), f"field {k}: {d1[k]} vs {d2[k]}"
+
 
 class TestLedgerActivity:
     def test_list_filter_sort_page(self, authed_client, registered_user, seed_account):
@@ -359,3 +452,41 @@ class TestLedgerHistory:
         assert history[1]["accountValue"] == 500.0
         assert history[2]["date"] == "2025-01-10"
         assert history[2]["accountValue"] == 1000.0
+
+    def test_history_empty_when_only_range_summary_row(
+        self, authed_client, registered_user, seed_account
+    ):
+        """Daily history excludes range materialized rows (start != end); summary still reads the range row."""
+        uid, _ = registered_user
+        acc = "range_hist"
+        seed_account(acc, uid)
+        _write_summary(
+            acc,
+            "2025-06-01",
+            "2025-06-30",
+            cash_balance=888.0,
+            net_pl=3.0,
+        )
+        rh = authed_client.get(
+            "/api/ledger/history",
+            params={
+                "account_id": acc,
+                "startDate": "2025-06-01",
+                "endDate": "2025-06-30",
+            },
+        )
+        assert rh.status_code == 200
+        assert rh.json()["history"] == []
+
+        rs = authed_client.get(
+            "/api/ledger/summary",
+            params={
+                "account_id": acc,
+                "startDate": "2025-06-01",
+                "endDate": "2025-06-30",
+            },
+        )
+        assert rs.status_code == 200
+        d = rs.json()
+        assert d["cashBalance"] == pytest.approx(888.0)
+        assert d["netPL"] == pytest.approx(3.0)
