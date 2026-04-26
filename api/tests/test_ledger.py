@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime
 
+import pytest
+
 from database import bigtable as bt
 from database.bigtable import reverse_timestamp
 from ledger_shared import (
@@ -109,6 +111,43 @@ class TestLedgerSummary:
         d = r.json()
         assert d["netPL"] == 42.5
         assert d["cashBalance"] == 100.0
+
+    def test_summary_live_fallback_matches_go_when_no_materialized_row(
+        self, authed_client, registered_user, seed_account
+    ):
+        """No S# summary row: derive cash/holdings/snapshots like api-go computeLiveSummary."""
+        uid, _ = registered_user
+        aid = "livefb1"
+        seed_account(aid, uid)
+        bt.write_row(
+            bt.TABLE_ACCOUNTS,
+            bt.create_row_key("account", aid),
+            {"user_id": uid, "balance": 2000.0, "currency": "USD", "version": 0},
+        )
+        bt.write_row(
+            bt.TABLE_HOLDINGS,
+            bt.create_row_key(aid, "XLRB"),
+            {"qty": 10.0, "basis": 40.0},
+        )
+        bt.write_row(
+            bt.TABLE_SNAPSHOTS,
+            b"snapshot#XLRB",
+            {"price": 50.0, "daily_change_pct": 0.0, "last_updated": 0.0},
+        )
+        r = authed_client.get(
+            "/api/ledger/summary",
+            params={
+                "account_id": aid,
+                "startDate": "2025-01-01",
+                "endDate": "2025-01-07",
+            },
+        )
+        assert r.status_code == 200
+        d = r.json()
+        assert d["cashBalance"] == pytest.approx(2000.0)
+        assert d["unrealizedPL"] == pytest.approx(100.0)
+        assert d["accountValue"] == pytest.approx(2500.0)
+        assert d["realizedPL"] == pytest.approx(0.0)
 
 
 class TestLedgerActivity:

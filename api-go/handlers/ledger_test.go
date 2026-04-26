@@ -16,11 +16,40 @@ import (
 	"trading-platform-api-go/models"
 )
 
+// Shared user id for ledger handler tests (RequireAuth is simulated via context).
+const ledgerTestUserID = "ledger-test-user"
+
+func ledgerAuthedGET(t *testing.T, urlStr string) *http.Request {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, urlStr, nil)
+	return req.WithContext(context.WithValue(req.Context(), userIDKey, ledgerTestUserID))
+}
+
+func seedLedgerAccount(t *testing.T, db *database.DB, accountID string) {
+	t.Helper()
+	key := database.CreateRowKey("account", accountID)
+	if err := db.WriteRow(context.Background(), database.TableAccounts, key, map[string]interface{}{
+		"balance": 0.0, "currency": "USD", "version": int64(0), "user_id": ledgerTestUserID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func seedLedgerAccountBalance(t *testing.T, db *database.DB, accountID string, balance float64) {
+	t.Helper()
+	key := database.CreateRowKey("account", accountID)
+	if err := db.WriteRow(context.Background(), database.TableAccounts, key, map[string]interface{}{
+		"balance": balance, "currency": "USD", "version": int64(0), "user_id": ledgerTestUserID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newLedgerTestRouter(t *testing.T) (*chi.Mux, *database.DB) {
 	t.Helper()
 	db := newTestDB(t)
 	svc := &ledger.Service{Store: &ledger.Repository{DB: db}}
-	h := &LedgerHandler{Svc: svc}
+	h := &LedgerHandler{Svc: svc, Rows: db}
 	r := chi.NewRouter()
 	r.Route("/api/ledger", func(r chi.Router) {
 		r.Get("/summary", h.GetSummary)
@@ -44,12 +73,13 @@ func TestLedger_GetSummary_BadRequest(t *testing.T) {
 
 func TestLedger_GetSummary_OK(t *testing.T) {
 	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "a1")
 	_ = ledger.WriteMaterializedSummary(context.Background(), db, "a1", "2025-01-01", "2025-01-07", models.LedgerSummary{
 		NetPL:       42,
 		CashBalance: 100,
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/summary?account_id=a1&startDate=2025-01-01&endDate=2025-01-07", nil)
+	req := ledgerAuthedGET(t, "/api/ledger/summary?account_id=a1&startDate=2025-01-01&endDate=2025-01-07")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -63,8 +93,9 @@ func TestLedger_GetSummary_OK(t *testing.T) {
 }
 
 func TestLedger_GetActivity_SortValidation(t *testing.T) {
-	r, _ := newLedgerTestRouter(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity?account_id=a1&startDate=2025-01-01&endDate=2025-01-02&sort=bad", nil)
+	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "a1")
+	req := ledgerAuthedGET(t, "/api/ledger/activity?account_id=a1&startDate=2025-01-01&endDate=2025-01-02&sort=bad")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -73,8 +104,9 @@ func TestLedger_GetActivity_SortValidation(t *testing.T) {
 }
 
 func TestLedger_GetActivity_PageSizeCap(t *testing.T) {
-	r, _ := newLedgerTestRouter(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity?account_id=a1&startDate=2025-01-01&endDate=2025-01-02&pageSize=500", nil)
+	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "a1")
+	req := ledgerAuthedGET(t, "/api/ledger/activity?account_id=a1&startDate=2025-01-01&endDate=2025-01-02&pageSize=500")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -94,6 +126,7 @@ func TestLedger_GetActivityByID_NotFound(t *testing.T) {
 
 func TestLedger_GetActivityByID_OK(t *testing.T) {
 	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "acc")
 	ts := time.Date(2025, 3, 10, 0, 0, 0, 0, time.UTC)
 	rev := database.ReverseTimestamp(ts.UnixMicro())
 	_ = ledger.WriteActivityWithIndex(context.Background(), db, "acc", rev, models.ActivityDetail{
@@ -106,7 +139,7 @@ func TestLedger_GetActivityByID_OK(t *testing.T) {
 		},
 	})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity/act-99", nil)
+	req := ledgerAuthedGET(t, "/api/ledger/activity/act-99")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -127,8 +160,9 @@ func TestParseDateRangeUTC_Invalid(t *testing.T) {
 }
 
 func TestLedger_GetSummary_MissingDates(t *testing.T) {
-	r, _ := newLedgerTestRouter(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/summary?account_id=a1", nil)
+	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "a1")
+	req := ledgerAuthedGET(t, "/api/ledger/summary?account_id=a1")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -137,8 +171,9 @@ func TestLedger_GetSummary_MissingDates(t *testing.T) {
 }
 
 func TestLedger_GetSummary_EndBeforeStart(t *testing.T) {
-	r, _ := newLedgerTestRouter(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/summary?account_id=a1&startDate=2025-02-01&endDate=2025-01-01", nil)
+	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "a1")
+	req := ledgerAuthedGET(t, "/api/ledger/summary?account_id=a1&startDate=2025-02-01&endDate=2025-01-01")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -147,8 +182,9 @@ func TestLedger_GetSummary_EndBeforeStart(t *testing.T) {
 }
 
 func TestLedger_GetSummary_ZeroWhenNoRow(t *testing.T) {
-	r, _ := newLedgerTestRouter(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/summary?account_id=newacc&startDate=2025-01-01&endDate=2025-01-07", nil)
+	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "newacc")
+	req := ledgerAuthedGET(t, "/api/ledger/summary?account_id=newacc&startDate=2025-01-01&endDate=2025-01-07")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -172,8 +208,9 @@ func TestLedger_GetActivity_MissingAccountID(t *testing.T) {
 }
 
 func TestLedger_GetActivity_OK_EmptyPage(t *testing.T) {
-	r, _ := newLedgerTestRouter(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity?account_id=empty&startDate=2025-01-01&endDate=2025-01-31", nil)
+	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "empty")
+	req := ledgerAuthedGET(t, "/api/ledger/activity?account_id=empty&startDate=2025-01-01&endDate=2025-01-31")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -187,8 +224,9 @@ func TestLedger_GetActivity_OK_EmptyPage(t *testing.T) {
 }
 
 func TestLedger_GetSummary_InvalidDateFormat(t *testing.T) {
-	r, _ := newLedgerTestRouter(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/summary?account_id=a1&startDate=not-a-date&endDate=2025-01-02", nil)
+	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "a1")
+	req := ledgerAuthedGET(t, "/api/ledger/summary?account_id=a1&startDate=not-a-date&endDate=2025-01-02")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -197,8 +235,9 @@ func TestLedger_GetSummary_InvalidDateFormat(t *testing.T) {
 }
 
 func TestLedger_GetActivity_InvalidDateFormat(t *testing.T) {
-	r, _ := newLedgerTestRouter(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity?account_id=a1&startDate=2025-01-01&endDate=bad", nil)
+	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "a1")
+	req := ledgerAuthedGET(t, "/api/ledger/activity?account_id=a1&startDate=2025-01-01&endDate=bad")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -208,6 +247,7 @@ func TestLedger_GetActivity_InvalidDateFormat(t *testing.T) {
 
 func TestLedger_GetActivity_DefaultSortNewestFirst(t *testing.T) {
 	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "sortacc")
 	ctx := context.Background()
 	acc := "sortacc"
 	tsOld := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -218,7 +258,7 @@ func TestLedger_GetActivity_DefaultSortNewestFirst(t *testing.T) {
 	_ = ledger.WriteActivityWithIndex(ctx, db, acc, database.ReverseTimestamp(tsNew.UnixMicro()), models.ActivityDetail{
 		ActivityItem: models.ActivityItem{ID: "new", Timestamp: tsNew.UTC().Format(time.RFC3339), Type: "X", Status: "S", Fee: 0},
 	})
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-31", nil)
+	req := ledgerAuthedGET(t, "/api/ledger/activity?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-31")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -233,6 +273,7 @@ func TestLedger_GetActivity_DefaultSortNewestFirst(t *testing.T) {
 
 func TestLedger_GetActivity_StatusFilter(t *testing.T) {
 	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "stfilt")
 	ctx := context.Background()
 	acc := "stfilt"
 	ts := time.Date(2025, 1, 5, 12, 0, 0, 0, time.UTC)
@@ -243,7 +284,7 @@ func TestLedger_GetActivity_StatusFilter(t *testing.T) {
 	_ = ledger.WriteActivityWithIndex(ctx, db, acc, rev-1, models.ActivityDetail{
 		ActivityItem: models.ActivityItem{ID: "p1", Timestamp: ts.UTC().Format(time.RFC3339), Type: "T", Status: "PENDING", Fee: 0},
 	})
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-31&status=PENDING", nil)
+	req := ledgerAuthedGET(t, "/api/ledger/activity?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-31&status=PENDING")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -258,13 +299,14 @@ func TestLedger_GetActivity_StatusFilter(t *testing.T) {
 
 func TestLedger_GetActivity_PageBeyondLast(t *testing.T) {
 	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "pageacc")
 	ctx := context.Background()
 	acc := "pageacc"
 	ts := time.Date(2025, 1, 3, 12, 0, 0, 0, time.UTC)
 	_ = ledger.WriteActivityWithIndex(ctx, db, acc, database.ReverseTimestamp(ts.UnixMicro()), models.ActivityDetail{
 		ActivityItem: models.ActivityItem{ID: "only", Timestamp: ts.UTC().Format(time.RFC3339), Type: "T", Status: "S", Fee: 0},
 	})
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-31&page=99&pageSize=10", nil)
+	req := ledgerAuthedGET(t, "/api/ledger/activity?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-31&page=99&pageSize=10")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -279,6 +321,7 @@ func TestLedger_GetActivity_PageBeyondLast(t *testing.T) {
 
 func TestLedger_GetActivityByID_OrphanIndex(t *testing.T) {
 	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "acc")
 	ctx := context.Background()
 	fakePK := "L#0000#acc#00000000000000009999#ghost"
 	if err := db.WriteRowRaw(ctx, database.TableLedger, ledger.ActivityIndexRowKey("orphan"), map[string][]byte{
@@ -286,7 +329,7 @@ func TestLedger_GetActivityByID_OrphanIndex(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity/orphan", nil)
+	req := ledgerAuthedGET(t, "/api/ledger/activity/orphan")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound {
@@ -296,6 +339,7 @@ func TestLedger_GetActivityByID_OrphanIndex(t *testing.T) {
 
 func TestLedger_GetActivityByID_JSONNullOptionals(t *testing.T) {
 	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "acc")
 	ctx := context.Background()
 	ts := time.Date(2025, 4, 1, 0, 0, 0, 0, time.UTC)
 	_ = ledger.WriteActivityWithIndex(ctx, db, "acc", database.ReverseTimestamp(ts.UnixMicro()), models.ActivityDetail{
@@ -303,7 +347,7 @@ func TestLedger_GetActivityByID_JSONNullOptionals(t *testing.T) {
 			ID: "nulls", Timestamp: ts.UTC().Format(time.RFC3339), Type: "FEE", Status: "POSTED", Fee: 1.0,
 		},
 	})
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity/nulls", nil)
+	req := ledgerAuthedGET(t, "/api/ledger/activity/nulls")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -317,13 +361,14 @@ func TestLedger_GetActivityByID_JSONNullOptionals(t *testing.T) {
 
 func TestLedger_GetActivity_InvalidPageUsesDefault(t *testing.T) {
 	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "pageone")
 	ctx := context.Background()
 	acc := "pageone"
 	ts := time.Date(2025, 1, 8, 12, 0, 0, 0, time.UTC)
 	_ = ledger.WriteActivityWithIndex(ctx, db, acc, database.ReverseTimestamp(ts.UnixMicro()), models.ActivityDetail{
 		ActivityItem: models.ActivityItem{ID: "one", Timestamp: ts.UTC().Format(time.RFC3339), Type: "T", Status: "S", Fee: 0},
 	})
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/activity?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-31&page=0&pageSize=10", nil)
+	req := ledgerAuthedGET(t, "/api/ledger/activity?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-31&page=0&pageSize=10")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -337,8 +382,9 @@ func TestLedger_GetActivity_InvalidPageUsesDefault(t *testing.T) {
 }
 
 func TestLedger_GetHistory_Empty(t *testing.T) {
-	r, _ := newLedgerTestRouter(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/history?account_id=empty&startDate=2025-01-01&endDate=2025-01-31", nil)
+	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "empty")
+	req := ledgerAuthedGET(t, "/api/ledger/history?account_id=empty&startDate=2025-01-01&endDate=2025-01-31")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -353,6 +399,7 @@ func TestLedger_GetHistory_Empty(t *testing.T) {
 
 func TestLedger_GetHistory_Chronological(t *testing.T) {
 	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "hsort")
 	ctx := context.Background()
 	acc := "hsort"
 	// Out of order writes
@@ -362,7 +409,7 @@ func TestLedger_GetHistory_Chronological(t *testing.T) {
 	// Range summary should be ignored
 	_ = ledger.WriteMaterializedSummary(ctx, db, acc, "2025-01-01", "2025-01-10", models.LedgerSummary{AccountValue: 999})
 
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/history?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-15", nil)
+	req := ledgerAuthedGET(t, "/api/ledger/history?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-15")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -379,8 +426,9 @@ func TestLedger_GetHistory_Chronological(t *testing.T) {
 }
 
 func TestLedger_GetHistory_Default30Days(t *testing.T) {
-	r, _ := newLedgerTestRouter(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/ledger/history?account_id=defacc", nil)
+	r, db := newLedgerTestRouter(t)
+	seedLedgerAccount(t, db, "defacc")
+	req := ledgerAuthedGET(t, "/api/ledger/history?account_id=defacc")
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -390,5 +438,51 @@ func TestLedger_GetHistory_Default30Days(t *testing.T) {
 	json.NewDecoder(w.Body).Decode(&h)
 	if h.AccountID != "defacc" {
 		t.Fatalf("expected defacc, got %s", h.AccountID)
+	}
+}
+
+func TestLedger_GetSummary_UnpaddedAccountIDMatchesPaddedMaterializedRow(t *testing.T) {
+	r, db := newLedgerTestRouter(t)
+	padded := "00001776792641062842"
+	short := "1776792641062842"
+	seedLedgerAccount(t, db, padded)
+	_ = ledger.WriteMaterializedSummary(context.Background(), db, padded, "2026-04-17", "2026-04-24", models.LedgerSummary{
+		NetPL:       99,
+		CashBalance: 1000,
+	})
+
+	req := ledgerAuthedGET(t, "/api/ledger/summary?account_id="+short+"&startDate=2026-04-17T05:00:00.000Z&endDate=2026-04-24T04:59:59.999Z")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var s models.LedgerSummary
+	json.NewDecoder(w.Body).Decode(&s)
+	if s.NetPL != 99 || s.CashBalance != 1000 {
+		t.Fatalf("short account_id should resolve same row as padded, got %+v", s)
+	}
+}
+
+func TestLedger_GetSummary_EmptyCellsFallsBackToLiveBalance(t *testing.T) {
+	r, db := newLedgerTestRouter(t)
+	acc := "phantomsum"
+	seedLedgerAccountBalance(t, db, acc, 1500)
+	ctx := context.Background()
+	key := ledger.SummaryRowKey(acc, "2025-01-01", "2025-01-07")
+	if err := db.WriteRowRaw(ctx, database.TableLedger, key, map[string][]byte{}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := ledgerAuthedGET(t, "/api/ledger/summary?account_id="+acc+"&startDate=2025-01-01&endDate=2025-01-07")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var s models.LedgerSummary
+	json.NewDecoder(w.Body).Decode(&s)
+	if s.CashBalance != 1500 || s.AccountValue != 1500 {
+		t.Fatalf("expected live cash fallback, got %+v", s)
 	}
 }

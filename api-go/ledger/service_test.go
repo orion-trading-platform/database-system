@@ -275,6 +275,22 @@ func TestService_GetSummary_EmptyStore(t *testing.T) {
 	}
 }
 
+func TestService_GetSummary_NonNilRowWithoutMetricsUsesLive(t *testing.T) {
+	// Bigtable can return a row key with zero cells; we must not treat that as a hit.
+	store := &fakeLedgerStore{
+		summary: map[string][]byte{},
+		account: map[string][]byte{accountBalanceCol: database.EncodeFloat(777)},
+	}
+	svc := &Service{Store: store}
+	got, err := svc.GetSummary(context.Background(), "acct", "2025-01-01", "2025-01-07")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.CashBalance != 777 || got.AccountValue != 777 {
+		t.Fatalf("expected live fallback, got %+v", got)
+	}
+}
+
 func TestService_GetSummary_FallbackFromLiveState(t *testing.T) {
 	// No precomputed summary → service should compute from accounts + holdings + snapshots.
 	// AAPL: qty 10, basis 100, price 150  → market 1500, unrealized +500

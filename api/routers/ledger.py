@@ -10,7 +10,9 @@ from fastapi.security import OAuth2PasswordBearer
 
 from database.bigtable import (
     TABLE_ACCOUNTS,
+    TABLE_HOLDINGS,
     TABLE_LEDGER,
+    TABLE_SNAPSHOTS,
     create_row_key,
     decode_float,
     decode_string,
@@ -131,6 +133,58 @@ def _decode_summary(data: dict[str, bytes]) -> LedgerSummary:
     )
 
 
+def _summary_has_materialized_metrics(data: dict[str, bytes]) -> bool:
+    """True if the row contains at least one encoded float metric (matches api-go ledger)."""
+    if not data:
+        return False
+    for col in (
+        COL_NET_PL,
+        COL_REALIZED,
+        COL_UNREALIZED,
+        COL_CASH,
+        COL_ACCT_VAL,
+        COL_BUYING,
+    ):
+        b = data.get(col)
+        if b and len(b) >= 8:
+            return True
+    return False
+
+
+def _compute_live_ledger_summary(
+    account_id: str, acc_data: dict[str, bytes]
+) -> LedgerSummary:
+    """Point-in-time cash, positions, and unrealized P&L (api-go computeLiveSummary parity)."""
+    cash = decode_float(acc_data.get("balance", b"\x00" * 8))
+    market_value = 0.0
+    unrealized = 0.0
+    prefix = create_row_key(account_id) + b"#"
+    rows = prefix_scan(TABLE_HOLDINGS, prefix, limit=1000)
+    for row_key, data in rows:
+        parts = parse_row_key(row_key)
+        if len(parts) < 2:
+            continue
+        symbol = parts[-1]
+        qty = decode_float(data.get("qty", b"\x00" * 8))
+        if qty == 0:
+            continue
+        basis = decode_float(data.get("basis", b"\x00" * 8))
+        snap = read_row(TABLE_SNAPSHOTS, f"snapshot#{symbol}".encode())
+        if snap is None:
+            continue
+        price = decode_float(snap.get("price", b"\x00" * 8))
+        market_value += qty * price
+        unrealized += (price - basis) * qty
+    return LedgerSummary(
+        net_pl=unrealized,
+        realized_pl=0.0,
+        unrealized_pl=unrealized,
+        cash_balance=cash,
+        account_value=cash + market_value,
+        buying_power=cash,
+    )
+
+
 def _decode_activity_detail(activity_id: str, data: dict[str, bytes]) -> ActivityDetail:
     ts = decode_string(data.get(COL_TS, b""))
     return ActivityDetail(
@@ -170,7 +224,10 @@ def _in_window(ts_str: str, start: datetime, end: datetime) -> bool:
     response_model=LedgerSummary,
     response_model_by_alias=True,
     summary="Ledger summary",
-    description="Precomputed P&L and balances for the account and date range; zeros if no data.",
+    description=(
+        "P&L and balances for the date range: uses a materialized ledger row when present, "
+        "otherwise a live snapshot from account balance, holdings, and market prices (api-go parity)."
+    ),
 )
 async def get_ledger_summary(
     account_id: str = Query(..., description="Account identifier."),
@@ -191,16 +248,9 @@ async def get_ledger_summary(
         )
     _, _, ns, ne = _parse_date_range(start_date, end_date)
     row = read_row(TABLE_LEDGER, _summary_key(account_id, ns, ne))
-    if row is None:
-        return LedgerSummary(
-            net_pl=0.0,
-            realized_pl=0.0,
-            unrealized_pl=0.0,
-            cash_balance=0.0,
-            account_value=0.0,
-            buying_power=0.0,
-        )
-    return _decode_summary(row)
+    if row is not None and _summary_has_materialized_metrics(row):
+        return _decode_summary(row)
+    return _compute_live_ledger_summary(account_id, acc_data)
 
 
 @router.get(

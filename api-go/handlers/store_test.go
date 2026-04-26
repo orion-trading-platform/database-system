@@ -107,6 +107,7 @@ func TestAccountsHandler_GetBalance_StructuralTypingFake(t *testing.T) {
 	h := &AccountsHandler{Rows: st}
 	req := httptest.NewRequest(http.MethodGet, "/accounts/"+accID+"/balance", nil)
 	req.SetPathValue("account_id", accID)
+	req = withTestUser(req, seedTestUserID)
 	w := httptest.NewRecorder()
 	h.GetBalance(w, req)
 	if w.Code != http.StatusOK {

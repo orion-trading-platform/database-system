@@ -34,6 +34,22 @@ func decodeRequiredFloat(data map[string][]byte, key string) float64 {
 	return database.DecodeFloat(b)
 }
 
+// SummaryHasMaterializedMetrics reports whether the row contains at least one
+// encoded float metric. Rows that exist in Bigtable but carry no summary cells
+// (or stale layouts) should not be treated as a hit so we can fall back to a
+// live-computed summary.
+func SummaryHasMaterializedMetrics(data map[string][]byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	for _, col := range []string{ColNetPL, ColRealizedPL, ColUnrealizedPL, ColCashBalance, ColAccountValue, ColBuyingPower} {
+		if b, ok := data[col]; ok && len(b) >= 8 {
+			return true
+		}
+	}
+	return false
+}
+
 // DecodeSummary converts stored summary cells to a LedgerSummary.
 func DecodeSummary(data map[string][]byte) models.LedgerSummary {
 	return models.LedgerSummary{

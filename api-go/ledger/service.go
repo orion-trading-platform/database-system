@@ -45,7 +45,7 @@ func (s *Service) GetSummary(ctx context.Context, accountID, startDate, endDate 
 	if err != nil {
 		return models.LedgerSummary{}, err
 	}
-	if data != nil {
+	if data != nil && SummaryHasMaterializedMetrics(data) {
 		return DecodeSummary(data), nil
 	}
 	return s.computeLiveSummary(ctx, accountID)

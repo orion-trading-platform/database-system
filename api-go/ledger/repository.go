@@ -42,7 +42,7 @@ func (r *Repository) GetSummary(ctx context.Context, accountID, startDate, endDa
 
 // ListActivityRows scans activity for accountID, stopping at MaxActivityScanRows.
 func (r *Repository) ListActivityRows(ctx context.Context, accountID string) ([]Row, error) {
-	prefix := fmt.Sprintf("L#%s#%s#", SaltPrefix(accountID), accountID)
+	prefix := database.CreateRowKey("L", SaltPrefix(accountID), accountID) + "#"
 	raw, err := r.DB.PrefixScan(ctx, database.TableLedger, prefix, MaxActivityScanRows)
 	if err != nil {
 		return nil, err
@@ -75,7 +75,7 @@ func (r *Repository) ReadActivityRow(ctx context.Context, primaryKey string) (ma
 
 // ListSummaryRows scans all summary records for an account.
 func (r *Repository) ListSummaryRows(ctx context.Context, accountID string) ([]Row, error) {
-	prefix := fmt.Sprintf("S#%s#%s#", SaltPrefix(accountID), accountID)
+	prefix := database.CreateRowKey("S", SaltPrefix(accountID), accountID) + "#"
 	raw, err := r.DB.PrefixScan(ctx, database.TableLedger, prefix, 1000) // History shouldn't exceed 1000 days usually
 	if err != nil {
 		return nil, err

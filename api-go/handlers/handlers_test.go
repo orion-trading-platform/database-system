@@ -137,6 +137,13 @@ func TestGetMe_NotFound(t *testing.T) {
 	}
 }
 
+// seedTestUserID is the owner written by seedAccount; use withTestUser(..., seedTestUserID) on authed reads.
+const seedTestUserID = "1"
+
+func withTestUser(req *http.Request, userID string) *http.Request {
+	return req.WithContext(context.WithValue(req.Context(), userIDKey, userID))
+}
+
 func seedAccount(t *testing.T, db *database.DB, accountID string, balance float64, version int64) {
 	t.Helper()
 	key := database.CreateRowKey("account", accountID)
@@ -144,7 +151,7 @@ func seedAccount(t *testing.T, db *database.DB, accountID string, balance float6
 		"balance":  balance,
 		"currency": "USD",
 		"version":  version,
-		"user_id":  "1",
+		"user_id":  seedTestUserID,
 	})
 }
 
@@ -155,6 +162,7 @@ func TestGetBalance(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/accounts/1001/balance", nil)
 	req.SetPathValue("account_id", "1001")
+	req = withTestUser(req, seedTestUserID)
 	w := httptest.NewRecorder()
 	h.GetBalance(w, req)
 
@@ -344,6 +352,7 @@ func TestDeposit_MultipleDeposits(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/accounts/acc_dep4/balance", nil)
 	req.SetPathValue("account_id", "acc_dep4")
+	req = withTestUser(req, seedTestUserID)
 	w := httptest.NewRecorder()
 	h.GetBalance(w, req)
 
@@ -374,6 +383,7 @@ func TestDeposit_RecordsInLedger(t *testing.T) {
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/transactions?account_id=acc_dep5", nil)
+	req = withTestUser(req, seedTestUserID)
 	w = httptest.NewRecorder()
 	txH.GetTransactions(w, req)
 	if w.Code != http.StatusOK {
@@ -541,6 +551,7 @@ func TestCreateOrder(t *testing.T) {
 	body := `{"ticker":"AAPL","user_id":"user1","account_id":"2000000000","side":"BUY","order_type":"LIMIT","quantity":10.0,"limit_price":150.0}`
 	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, "user1")
 	w := httptest.NewRecorder()
 	h.CreateOrder(w, req)
 
@@ -575,6 +586,7 @@ func TestGetActiveOrders(t *testing.T) {
 		body := fmt.Sprintf(`{"ticker":"TSLA","user_id":"u%d","account_id":"acc%d","side":"BUY","order_type":"LIMIT","quantity":5.0,"limit_price":200.0}`, i, i)
 		req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
+		req = withTestUser(req, fmt.Sprintf("u%d", i))
 		w := httptest.NewRecorder()
 		h.CreateOrder(w, req)
 	}
@@ -606,6 +618,7 @@ func TestGetOrder_Found(t *testing.T) {
 	body := orderCreateJSON("AAPL", "u1", "acc1", 10.0, 150.0)
 	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, "u1")
 	w := httptest.NewRecorder()
 	h.CreateOrder(w, req)
 
@@ -615,6 +628,7 @@ func TestGetOrder_Found(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/orders/AAPL/%d", created.Timestamp), nil)
 	req.SetPathValue("ticker", "AAPL")
 	req.SetPathValue("timestamp", fmt.Sprintf("%d", created.Timestamp))
+	req = withTestUser(req, "u1")
 	w = httptest.NewRecorder()
 	h.GetOrder(w, req)
 
@@ -672,6 +686,7 @@ func TestDeleteOrder_Found(t *testing.T) {
 	body := orderCreateJSON("AAPL", "u1", "acc1", 10.0, 150.0)
 	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, "u1")
 	w := httptest.NewRecorder()
 	h.CreateOrder(w, req)
 
@@ -681,6 +696,7 @@ func TestDeleteOrder_Found(t *testing.T) {
 	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/orders/AAPL/%d", created.Timestamp), nil)
 	req.SetPathValue("ticker", "AAPL")
 	req.SetPathValue("timestamp", fmt.Sprintf("%d", created.Timestamp))
+	req = withTestUser(req, "u1")
 	w = httptest.NewRecorder()
 	h.DeleteOrder(w, req)
 
@@ -691,6 +707,7 @@ func TestDeleteOrder_Found(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/orders/AAPL/%d", created.Timestamp), nil)
 	req.SetPathValue("ticker", "AAPL")
 	req.SetPathValue("timestamp", fmt.Sprintf("%d", created.Timestamp))
+	req = withTestUser(req, "u1")
 	w = httptest.NewRecorder()
 	h.GetOrder(w, req)
 
@@ -735,6 +752,7 @@ func TestCreateOrder_MarketOrder(t *testing.T) {
 	body := `{"ticker":"MSFT","user_id":"u1","account_id":"a1","side":"SELL","order_type":"MARKET","quantity":2.0,"limit_price":0}`
 	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, "u1")
 	w := httptest.NewRecorder()
 	h.CreateOrder(w, req)
 	if w.Code != http.StatusCreated {
@@ -748,6 +766,7 @@ func TestCreateOrder_InvalidOrderType(t *testing.T) {
 	body := `{"ticker":"AAPL","user_id":"u1","account_id":"a1","side":"BUY","order_type":"STOP","quantity":1.0,"limit_price":1.0}`
 	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, "u1")
 	w := httptest.NewRecorder()
 	h.CreateOrder(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -765,6 +784,7 @@ func TestPatchOrderStatus_PartialFill(t *testing.T) {
 	body := orderCreateJSON("NVDA", "u1", "acc1", 10.0, 100.0)
 	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, "u1")
 	w := httptest.NewRecorder()
 	h.CreateOrder(w, req)
 	var created models.OrderRead
@@ -793,6 +813,7 @@ func TestPatchOrderStatus_FullFill(t *testing.T) {
 	body := orderCreateJSON("COIN", "u1", "acc1", 5.0, 50.0)
 	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, "u1")
 	w := httptest.NewRecorder()
 	h.CreateOrder(w, req)
 	var created models.OrderRead
@@ -836,6 +857,7 @@ func TestPatchOrderStatus_FilledQtyExceedsQty(t *testing.T) {
 	body := orderCreateJSON("X", "u", "a", 2.0, 1.0)
 	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, "u")
 	w := httptest.NewRecorder()
 	h.CreateOrder(w, req)
 	var created models.OrderRead
@@ -859,6 +881,7 @@ func TestPatchOrderStatus_FilledQtyRegression(t *testing.T) {
 	body := orderCreateJSON("Y", "u", "a", 10.0, 1.0)
 	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, "u")
 	w := httptest.NewRecorder()
 	h.CreateOrder(w, req)
 	var created models.OrderRead
@@ -888,6 +911,7 @@ func TestGetActiveOrders_IncludesPartiallyFilled(t *testing.T) {
 	body := orderCreateJSON("AMD", "u", "a", 8.0, 20.0)
 	req := httptest.NewRequest(http.MethodPost, "/orders", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, "u")
 	w := httptest.NewRecorder()
 	h.CreateOrder(w, req)
 	var created models.OrderRead
@@ -929,6 +953,7 @@ func TestGetActiveOrders_IncludesPartiallyFilled(t *testing.T) {
 func TestUpdateAndGetHolding(t *testing.T) {
 	db := newTestDB(t)
 	h := &HoldingsHandler{Rows: db}
+	seedAccount(t, db, "acc123", 0, 0)
 
 	body := `{"ticker":"NVDA","quantity":50.0,"cost_basis":300.0}`
 	req := httptest.NewRequest(http.MethodPut, "/holdings/acc123", bytes.NewBufferString(body))
@@ -945,6 +970,7 @@ func TestUpdateAndGetHolding(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/holdings/acc123/NVDA", nil)
 	req.SetPathValue("acc_id", "acc123")
 	req.SetPathValue("ticker", "NVDA")
+	req = withTestUser(req, seedTestUserID)
 	w = httptest.NewRecorder()
 	h.GetHolding(w, req)
 
@@ -958,10 +984,12 @@ func TestUpdateAndGetHolding(t *testing.T) {
 func TestGetHolding_NotFound(t *testing.T) {
 	db := newTestDB(t)
 	h := &HoldingsHandler{Rows: db}
+	seedAccount(t, db, "acc999", 0, 0)
 
 	req := httptest.NewRequest(http.MethodGet, "/holdings/acc999/ZZZ", nil)
 	req.SetPathValue("acc_id", "acc999")
 	req.SetPathValue("ticker", "ZZZ")
+	req = withTestUser(req, seedTestUserID)
 	w := httptest.NewRecorder()
 	h.GetHolding(w, req)
 
@@ -979,6 +1007,7 @@ func TestGetHolding_NotFound(t *testing.T) {
 func TestGetHoldings_Portfolio(t *testing.T) {
 	db := newTestDB(t)
 	h := &HoldingsHandler{Rows: db}
+	seedAccount(t, db, "portfolio_acc", 0, 0)
 
 	// Seed multiple holdings
 	for _, ticker := range []string{"AAPL", "GOOG", "MSFT"} {
@@ -992,6 +1021,7 @@ func TestGetHoldings_Portfolio(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/holdings/portfolio_acc", nil)
 	req.SetPathValue("acc_id", "portfolio_acc")
+	req = withTestUser(req, seedTestUserID)
 	w := httptest.NewRecorder()
 	h.GetHoldings(w, req)
 
@@ -1042,6 +1072,7 @@ func TestCreateTransactionInvalidType(t *testing.T) {
 func TestTransactionsJSONContractMatchesPython(t *testing.T) {
 	db := newTestDB(t)
 	h := &TransactionsHandler{Rows: db}
+	seedAccount(t, db, "GOCOMPAT", 0, 0)
 	body := `{"account_id":"GOCOMPAT","type":"DEPOSIT","amount":99.5,"transaction_id":"go-tx-1"}`
 	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -1064,6 +1095,7 @@ func TestTransactionsJSONContractMatchesPython(t *testing.T) {
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/transactions?account_id=GOCOMPAT", nil)
+	req = withTestUser(req, seedTestUserID)
 	w = httptest.NewRecorder()
 	h.GetTransactions(w, req)
 	if w.Code != http.StatusOK {
@@ -1083,19 +1115,23 @@ func TestTransactionsJSONContractMatchesPython(t *testing.T) {
 func TestGetTransactionsLimitValidation(t *testing.T) {
 	db := newTestDB(t)
 	h := &TransactionsHandler{Rows: db}
+	seedAccount(t, db, "a", 0, 0)
 	req := httptest.NewRequest(http.MethodGet, "/transactions?account_id=a&limit=notint", nil)
+	req = withTestUser(req, seedTestUserID)
 	w := httptest.NewRecorder()
 	h.GetTransactions(w, req)
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("invalid limit: want 422, got %d", w.Code)
 	}
 	req = httptest.NewRequest(http.MethodGet, "/transactions?account_id=a&limit=0", nil)
+	req = withTestUser(req, seedTestUserID)
 	w = httptest.NewRecorder()
 	h.GetTransactions(w, req)
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Errorf("limit 0: want 422, got %d", w.Code)
 	}
 	req = httptest.NewRequest(http.MethodGet, "/transactions?account_id=a&limit=5000", nil)
+	req = withTestUser(req, seedTestUserID)
 	w = httptest.NewRecorder()
 	h.GetTransactions(w, req)
 	if w.Code != http.StatusUnprocessableEntity {
@@ -1106,6 +1142,7 @@ func TestGetTransactionsLimitValidation(t *testing.T) {
 func TestGetTransactions(t *testing.T) {
 	db := newTestDB(t)
 	h := &TransactionsHandler{Rows: db}
+	seedAccount(t, db, "txacc", 0, 0)
 
 	types := []string{"DEPOSIT", "TRADE", "WITHDRAWAL"}
 	for i, txType := range types {
@@ -1117,6 +1154,7 @@ func TestGetTransactions(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/transactions?account_id=txacc", nil)
+	req = withTestUser(req, seedTestUserID)
 	w := httptest.NewRecorder()
 	h.GetTransactions(w, req)
 
@@ -1197,6 +1235,7 @@ func TestCreateTransactionRejectedBlankReason(t *testing.T) {
 func TestCreateTransactionRejectedPersistsFailureReasonAndStatus(t *testing.T) {
 	lr, db := newLedgerTestRouter(t)
 	txH := &TransactionsHandler{Rows: db}
+	seedLedgerAccount(t, db, "rej4")
 
 	body := `{"account_id":"rej4","type":"REJECTED","amount":250.0,"transaction_id":"rej-tx-4","failure_reason":"Insufficient shares"}`
 	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
@@ -1207,7 +1246,7 @@ func TestCreateTransactionRejectedPersistsFailureReasonAndStatus(t *testing.T) {
 		t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
 	}
 
-	detailReq := httptest.NewRequest(http.MethodGet, "/api/ledger/activity/rej-tx-4", nil)
+	detailReq := ledgerAuthedGET(t, "/api/ledger/activity/rej-tx-4")
 	detailW := httptest.NewRecorder()
 	lr.ServeHTTP(detailW, detailReq)
 	if detailW.Code != http.StatusOK {
@@ -1231,6 +1270,7 @@ func TestCreateTransactionRejectedPersistsFailureReasonAndStatus(t *testing.T) {
 func TestCreateTransactionRejectedAppearsInGetTransactions(t *testing.T) {
 	db := newTestDB(t)
 	h := &TransactionsHandler{Rows: db}
+	seedAccount(t, db, "rej5", 0, 0)
 
 	body := `{"account_id":"rej5","type":"REJECTED","amount":500.0,"transaction_id":"rej-tx-5","failure_reason":"Insufficient funds"}`
 	req := httptest.NewRequest(http.MethodPost, "/transactions", bytes.NewBufferString(body))
@@ -1242,6 +1282,7 @@ func TestCreateTransactionRejectedAppearsInGetTransactions(t *testing.T) {
 	}
 
 	getReq := httptest.NewRequest(http.MethodGet, "/transactions?account_id=rej5", nil)
+	getReq = withTestUser(getReq, seedTestUserID)
 	getW := httptest.NewRecorder()
 	h.GetTransactions(getW, getReq)
 	if getW.Code != http.StatusOK {
@@ -1624,6 +1665,7 @@ func TestWatchlist_AddAndGet(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%s", userID), bytes.NewBufferString(body))
 	req.SetPathValue("u_id", userID)
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, userID)
 	w := httptest.NewRecorder()
 	h.AddToWatchlist(w, req)
 
@@ -1634,6 +1676,7 @@ func TestWatchlist_AddAndGet(t *testing.T) {
 	// Get watchlist
 	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/watchlists/%s", userID), nil)
 	req.SetPathValue("u_id", userID)
+	req = withTestUser(req, userID)
 	w = httptest.NewRecorder()
 	h.GetWatchlist(w, req)
 
@@ -1659,6 +1702,7 @@ func TestWatchlist_DuplicateAdd(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%s", userID), bytes.NewBufferString(body))
 		req.SetPathValue("u_id", userID)
 		req.Header.Set("Content-Type", "application/json")
+		req = withTestUser(req, userID)
 		w := httptest.NewRecorder()
 		h.AddToWatchlist(w, req)
 		if i == 1 && w.Code != http.StatusConflict {
@@ -1679,6 +1723,7 @@ func TestWatchlist_Remove(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/watchlists/%s", userID), bytes.NewBufferString(body))
 	req.SetPathValue("u_id", userID)
 	req.Header.Set("Content-Type", "application/json")
+	req = withTestUser(req, userID)
 	w := httptest.NewRecorder()
 	h.AddToWatchlist(w, req)
 
@@ -1686,6 +1731,7 @@ func TestWatchlist_Remove(t *testing.T) {
 	req = httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/watchlists/%s/MSFT", userID), nil)
 	req.SetPathValue("u_id", userID)
 	req.SetPathValue("ticker", "MSFT")
+	req = withTestUser(req, userID)
 	w = httptest.NewRecorder()
 	h.RemoveFromWatchlist(w, req)
 
@@ -1696,6 +1742,7 @@ func TestWatchlist_Remove(t *testing.T) {
 	// Verify empty
 	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/watchlists/%s", userID), nil)
 	req.SetPathValue("u_id", userID)
+	req = withTestUser(req, userID)
 	w = httptest.NewRecorder()
 	h.GetWatchlist(w, req)
 
@@ -1715,6 +1762,7 @@ func TestWatchlist_RemoveNotFound(t *testing.T) {
 	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/watchlists/%s/FAKE", userID), nil)
 	req.SetPathValue("u_id", userID)
 	req.SetPathValue("ticker", "FAKE")
+	req = withTestUser(req, userID)
 	w := httptest.NewRecorder()
 	h.RemoveFromWatchlist(w, req)
 

@@ -80,6 +80,18 @@ func TestCreateRowKey_MixedParts(t *testing.T) {
 	}
 }
 
+func TestEquivalentAccountIDs(t *testing.T) {
+	if !EquivalentAccountIDs("1776792641062842", "00001776792641062842") {
+		t.Fatal("numeric forms should match")
+	}
+	if EquivalentAccountIDs("1776792641062842", "1776792641062843") {
+		t.Fatal("different ids should not match")
+	}
+	if !EquivalentAccountIDs("acc-a", "acc-a") {
+		t.Fatal("non-numeric exact match")
+	}
+}
+
 func TestParseRowKey(t *testing.T) {
 	parts := ParseRowKey("user#00000000000000000042")
 	if len(parts) != 2 || parts[0] != "user" || parts[1] != "00000000000000000042" {

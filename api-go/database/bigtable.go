@@ -117,6 +117,23 @@ func isNumeric(s string) bool {
 	return true
 }
 
+// NormalizeNumericAccountID returns id unchanged if it is not all digits; otherwise
+// it returns the 20-digit zero-padded decimal form used inside row keys.
+func NormalizeNumericAccountID(id string) string {
+	if id == "" || !isNumeric(id) {
+		return id
+	}
+	if iv, err := strconv.ParseInt(id, 10, 64); err == nil {
+		return fmt.Sprintf("%020d", iv)
+	}
+	return id
+}
+
+// EquivalentAccountIDs reports whether two account identifiers refer to the same
+// account for authorization and filtering (numeric IDs compared after padding).
+func EquivalentAccountIDs(a, b string) bool {
+	return NormalizeNumericAccountID(a) == NormalizeNumericAccountID(b)
+}
 
 // ParseRowKey splits a row key into its component parts.
 func ParseRowKey(rowKey string) []string {

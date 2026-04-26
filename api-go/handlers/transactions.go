@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -149,7 +148,7 @@ func (h *TransactionsHandler) SettleTransaction(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	prefix := fmt.Sprintf("L#%s#%s#", ledger.SaltPrefix(accountID), accountID)
+	prefix := database.CreateRowKey("L", ledger.SaltPrefix(accountID), accountID) + "#"
 	rows, err := h.Rows.PrefixScan(r.Context(), database.TableLedger, prefix, ledger.MaxActivityScanRows)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -233,16 +232,16 @@ func (h *TransactionsHandler) SettleTransaction(w http.ResponseWriter, r *http.R
 }
 
 func (h *TransactionsHandler) GetTransactions(w http.ResponseWriter, r *http.Request) {
-	userID, ok := UserIDFromCtx(r.Context())
-	if !ok {
-		writeError(w, http.StatusUnauthorized, "Unauthorized")
-		return
-	}
-
 	q := r.URL.Query()
 	accountID := q.Get("account_id")
 	if accountID == "" {
 		writeError(w, http.StatusUnprocessableEntity, "account_id query parameter is required")
+		return
+	}
+
+	userID, ok := UserIDFromCtx(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
 
@@ -278,7 +277,7 @@ func (h *TransactionsHandler) GetTransactions(w http.ResponseWriter, r *http.Req
 	}
 	var bucket []item
 
-	lp := fmt.Sprintf("L#%s#%s#", ledger.SaltPrefix(accountID), accountID)
+	lp := database.CreateRowKey("L", ledger.SaltPrefix(accountID), accountID) + "#"
 	lrows, err := h.Rows.PrefixScan(r.Context(), database.TableLedger, lp, ledger.MaxActivityScanRows)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -290,7 +289,7 @@ func (h *TransactionsHandler) GetTransactions(w http.ResponseWriter, r *http.Req
 			continue
 		}
 		acc, revTS, actID, ok := ledger.ParseActivityRowKey(row.RowKey)
-		if !ok || acc != accountID {
+		if !ok || !database.EquivalentAccountIDs(acc, accountID) {
 			continue
 		}
 		timestamp := database.ReverseTimestamp(revTS)

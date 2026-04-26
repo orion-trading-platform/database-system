@@ -49,8 +49,8 @@ async def get_holdings(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Not your account"
         )
-    # Create prefix for the account
-    prefix = f"{acc_id}#".encode("utf-8")
+    # Prefix must match create_row_key used when writing holdings (numeric IDs padded).
+    prefix = create_row_key(acc_id) + b"#"
 
     # Scan for all holdings with this account prefix
     rows = prefix_scan(TABLE_HOLDINGS, prefix, limit=1000)
