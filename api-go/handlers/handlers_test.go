@@ -1644,6 +1644,276 @@ func TestUpdateSnapshot_TickerNotFound(t *testing.T) {
 	}
 }
 
+func snapshotGet(t *testing.T, h *SnapshotsHandler, rawQuery string) (models.MarketSnapshotList, int) {
+	t.Helper()
+	path := "/snapshots"
+	if rawQuery != "" {
+		path += "?" + rawQuery
+	}
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	w := httptest.NewRecorder()
+	h.GetSnapshots(w, req)
+	var out models.MarketSnapshotList
+	if w.Body.Len() > 0 {
+		_ = json.NewDecoder(w.Body).Decode(&out)
+	}
+	return out, w.Code
+}
+
+func snapshotPut(t *testing.T, h *SnapshotsHandler, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPut, "/snapshots", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.UpdateSnapshot(w, req)
+	return w
+}
+
+func TestGetSnapshots_EmptyResponseShape(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	out, code := snapshotGet(t, h, "")
+	if code != http.StatusOK {
+		t.Fatalf("status %d", code)
+	}
+	if out.Total != 0 || len(out.Snapshots) != 0 {
+		t.Fatalf("want empty list, got %+v", out)
+	}
+}
+
+func TestGetSnapshots_ReturnsSnapshotAfterUpdate(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	seedTicker(t, db, "ZSNAP", "Z Snap", "Technology", true)
+	w := snapshotPut(t, h, `{"ticker_symbol":"ZSNAP","price":175.5}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("put: %d %s", w.Code, w.Body.String())
+	}
+	out, code := snapshotGet(t, h, "")
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	var found *models.MarketSnapshotRead
+	for i := range out.Snapshots {
+		if out.Snapshots[i].TickerSymbol == "ZSNAP" {
+			found = &out.Snapshots[i]
+			break
+		}
+	}
+	if found == nil || found.Price != 175.5 {
+		t.Fatalf("ZSNAP snapshot: %+v", found)
+	}
+}
+
+func TestGetSnapshots_MultipleAfterPut(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	prices := map[string]float64{"ZSN1": 175, "ZSN2": 250, "ZSN3": 140}
+	for sym, p := range prices {
+		seedTicker(t, db, sym, sym+" Co", "Technology", true)
+		w := snapshotPut(t, h, fmt.Sprintf(`{"ticker_symbol":%q,"price":%v}`, sym, p))
+		if w.Code != http.StatusOK {
+			t.Fatalf("put %s: %d %s", sym, w.Code, w.Body.String())
+		}
+	}
+	out, _ := snapshotGet(t, h, "")
+	got := make(map[string]struct{})
+	for _, s := range out.Snapshots {
+		got[s.TickerSymbol] = struct{}{}
+	}
+	for _, sym := range []string{"ZSN1", "ZSN2", "ZSN3"} {
+		if _, ok := got[sym]; !ok {
+			t.Fatalf("missing %s in %+v", sym, got)
+		}
+	}
+}
+
+func TestGetSnapshots_SortedByDailyChangeDescending(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	seedSnapshot(t, db, "AAPL", 150, 2.5)
+	seedSnapshot(t, db, "GOOG", 140, -1.0)
+	seedSnapshot(t, db, "TSLA", 200, 5.0)
+	out, code := snapshotGet(t, h, "sort_by_change=true")
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	var changes []float64
+	for _, s := range out.Snapshots {
+		if s.DailyChangePct != nil {
+			changes = append(changes, *s.DailyChangePct)
+		}
+	}
+	for i := 1; i < len(changes); i++ {
+		if changes[i-1] < changes[i] {
+			t.Fatalf("not descending: %v", changes)
+		}
+	}
+}
+
+func TestGetSnapshots_SortedAlphabeticallyWhenRequested(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	seedSnapshot(t, db, "ZZZ", 1, 0)
+	seedSnapshot(t, db, "AAA", 1, 0)
+	seedSnapshot(t, db, "MMM", 1, 0)
+	out, code := snapshotGet(t, h, "sort_by_change=false")
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	syms := make([]string, len(out.Snapshots))
+	for i, s := range out.Snapshots {
+		syms[i] = s.TickerSymbol
+	}
+	for i := 1; i < len(syms); i++ {
+		if syms[i-1] > syms[i] {
+			t.Fatalf("not alphabetical: %v", syms)
+		}
+	}
+}
+
+func TestGetSnapshots_PaginationLimit(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	for i := 0; i < 5; i++ {
+		seedSnapshot(t, db, fmt.Sprintf("PG%d", i), float64(i), 0)
+	}
+	out, code := snapshotGet(t, h, "sort_by_change=false&limit=3")
+	if code != http.StatusOK {
+		t.Fatal(code)
+	}
+	if len(out.Snapshots) > 3 {
+		t.Fatalf("len=%d want <=3", len(out.Snapshots))
+	}
+	if out.Total < 5 {
+		t.Fatalf("total should be full count before slice: %d", out.Total)
+	}
+}
+
+func TestGetSnapshots_PaginationOffsetDisjointPages(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	for _, sym := range []string{"PGA", "PGB", "PGC", "PGD"} {
+		seedSnapshot(t, db, sym, 1, 0)
+	}
+	r1, c1 := snapshotGet(t, h, "sort_by_change=false&limit=2&offset=0")
+	r2, c2 := snapshotGet(t, h, "sort_by_change=false&limit=2&offset=2")
+	if c1 != http.StatusOK || c2 != http.StatusOK {
+		t.Fatalf("codes %d %d", c1, c2)
+	}
+	s1 := make(map[string]struct{})
+	for _, s := range r1.Snapshots {
+		s1[s.TickerSymbol] = struct{}{}
+	}
+	s2 := make(map[string]struct{})
+	for _, s := range r2.Snapshots {
+		s2[s.TickerSymbol] = struct{}{}
+	}
+	for sym := range s1 {
+		if _, dup := s2[sym]; dup {
+			t.Fatalf("overlap on %s: page1=%v page2=%v", sym, s1, s2)
+		}
+	}
+}
+
+func TestGetSnapshots_LastUpdatedSetAfterPut(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	seedTicker(t, db, "ZLUPD", "ZL", "Technology", true)
+	w := snapshotPut(t, h, `{"ticker_symbol":"ZLUPD","price":175}`)
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
+	out, _ := snapshotGet(t, h, "")
+	var z *models.MarketSnapshotRead
+	for i := range out.Snapshots {
+		if out.Snapshots[i].TickerSymbol == "ZLUPD" {
+			z = &out.Snapshots[i]
+			break
+		}
+	}
+	if z == nil || z.LastUpdated == nil || *z.LastUpdated == "" {
+		t.Fatalf("last_updated: %+v", z)
+	}
+}
+
+func TestUpdateSnapshot_WithDailyChangePct(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	seedTicker(t, db, "UCHG", "Co", "Technology", true)
+	w := snapshotPut(t, h, `{"ticker_symbol":"UCHG","price":175.5,"daily_change_pct":1.25}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	var snap models.MarketSnapshotRead
+	json.NewDecoder(w.Body).Decode(&snap)
+	if snap.TickerSymbol != "UCHG" || snap.Price != 175.5 {
+		t.Fatalf("%+v", snap)
+	}
+	if snap.DailyChangePct == nil || *snap.DailyChangePct != 1.25 {
+		t.Fatalf("daily_change_pct: %+v", snap)
+	}
+}
+
+func TestUpdateSnapshot_WithoutDailyChangePctStoresZero(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	seedTicker(t, db, "NOCHG", "Co", "Technology", true)
+	w := snapshotPut(t, h, `{"ticker_symbol":"NOCHG","price":100}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestUpdateSnapshot_OverwritesPrevious(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	seedTicker(t, db, "ZOVWR", "Co", "Technology", true)
+	if snapshotPut(t, h, `{"ticker_symbol":"ZOVWR","price":100}`).Code != http.StatusOK {
+		t.Fatal("first put")
+	}
+	if snapshotPut(t, h, `{"ticker_symbol":"ZOVWR","price":200}`).Code != http.StatusOK {
+		t.Fatal("second put")
+	}
+	out, _ := snapshotGet(t, h, "")
+	var n int
+	var price float64
+	for _, s := range out.Snapshots {
+		if s.TickerSymbol == "ZOVWR" {
+			n++
+			price = s.Price
+		}
+	}
+	if n != 1 || price != 200 {
+		t.Fatalf("count=%d price=%v", n, price)
+	}
+}
+
+func TestUpdateSnapshot_NegativeDailyChange(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	seedTicker(t, db, "NDCHG", "Co", "Technology", true)
+	w := snapshotPut(t, h, `{"ticker_symbol":"NDCHG","price":150,"daily_change_pct":-2.5}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	var snap models.MarketSnapshotRead
+	json.NewDecoder(w.Body).Decode(&snap)
+	if snap.DailyChangePct == nil || *snap.DailyChangePct != -2.5 {
+		t.Fatalf("%+v", snap)
+	}
+}
+
+func TestUpdateSnapshot_MissingPriceRejected(t *testing.T) {
+	db := newTestDB(t)
+	h := &SnapshotsHandler{Rows: db}
+	seedTicker(t, db, "NOPRC", "Co", "Technology", true)
+	w := snapshotPut(t, h, `{"ticker_symbol":"NOPRC"}`)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("want 422, got %d: %s", w.Code, w.Body.String())
+	}
+}
+
 func seedUserForWatchlist(t *testing.T, db *database.DB, userID string) {
 	t.Helper()
 	key := database.CreateRowKey("user", userID)

@@ -111,7 +111,7 @@ type MarketSnapshotRead struct {
 
 type MarketSnapshotUpdate struct {
 	TickerSymbol   string   `json:"ticker_symbol"`
-	Price          float64  `json:"price"`
+	Price          *float64 `json:"price"`
 	DailyChangePct *float64 `json:"daily_change_pct,omitempty"`
 }
 

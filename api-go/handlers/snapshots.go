@@ -135,6 +135,12 @@ func (h *SnapshotsHandler) UpdateSnapshot(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	if req.Price == nil {
+		writeError(w, http.StatusUnprocessableEntity, "price is required")
+		return
+	}
+	price := *req.Price
+
 	nowUs := float64(time.Now().UnixMicro())
 	dailyChange := 0.0
 	if req.DailyChangePct != nil {
@@ -143,7 +149,7 @@ func (h *SnapshotsHandler) UpdateSnapshot(w http.ResponseWriter, r *http.Request
 
 	snapshotKey := fmt.Sprintf("snapshot#%s", req.TickerSymbol)
 	err = h.Rows.WriteRow(r.Context(), database.TableSnapshots, snapshotKey, map[string]interface{}{
-		"price":            req.Price,
+		"price":            price,
 		"daily_change_pct": dailyChange,
 		"last_updated":     nowUs,
 	})
@@ -155,7 +161,7 @@ func (h *SnapshotsHandler) UpdateSnapshot(w http.ResponseWriter, r *http.Request
 	ts := time.UnixMicro(int64(nowUs)).UTC().Format(time.RFC3339)
 	writeJSON(w, http.StatusOK, models.MarketSnapshotRead{
 		TickerSymbol:   req.TickerSymbol,
-		Price:          req.Price,
+		Price:          price,
 		DailyChangePct: req.DailyChangePct,
 		LastUpdated:    &ts,
 	})

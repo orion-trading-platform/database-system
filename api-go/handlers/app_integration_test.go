@@ -442,7 +442,7 @@ func TestIntegration_HTTP_MarketTicksAndSnapshots(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	su := models.MarketSnapshotUpdate{TickerSymbol: "SNPT", Price: 11.0, DailyChangePct: ptrFloat64(1.5)}
+	su := models.MarketSnapshotUpdate{TickerSymbol: "SNPT", Price: ptrFloat64(11.0), DailyChangePct: ptrFloat64(1.5)}
 	sb, _ := json.Marshal(su)
 	req = httptest.NewRequest(http.MethodPut, "/snapshots", bytes.NewBuffer(sb))
 	req.Header.Set("Content-Type", "application/json")
