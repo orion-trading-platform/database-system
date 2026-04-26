@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 
 	"trading-platform-api-go/database"
@@ -39,7 +38,7 @@ func (h *HoldingsHandler) GetHoldings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prefix := fmt.Sprintf("%s#", accID)
+	prefix := database.CreateRowKey(accID) + "#"
 	rows, err := h.Rows.PrefixScan(r.Context(), database.TableHoldings, prefix, 1000)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
