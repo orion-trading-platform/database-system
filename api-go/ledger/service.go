@@ -36,10 +36,11 @@ type Service struct {
 }
 
 // GetSummary returns stored summary metrics. When no precomputed row exists for the
-// requested window, it falls back to a live snapshot computed from the accounts,
-// holdings, and snapshots tables. The fallback is a point-in-time view (cash,
-// market value, unrealized P&L), not a windowed one: without per-trade lot tracking
-// we cannot derive realized P&L, so it is reported as zero rather than guessed.
+// requested window, it falls back to a live point-in-time snapshot: cash and
+// mark-to-market unrealized from accounts + holdings + market snapshots, and
+// realized P&L from a FIFO pass over TRADE activity (COMPLETED/FILLED) in the ledger.
+// startDate/endDate on the request do not filter that live recompute; use a
+// materialized S# row for window-specific stored metrics.
 func (s *Service) GetSummary(ctx context.Context, accountID, startDate, endDate string) (models.LedgerSummary, error) {
 	data, err := s.Store.GetSummary(ctx, accountID, startDate, endDate)
 	if err != nil {
@@ -60,6 +61,12 @@ func (s *Service) computeLiveSummary(ctx context.Context, accountID string) (mod
 	if acc != nil {
 		cash = database.DecodeFloat(acc[accountBalanceCol])
 	}
+
+	actRows, err := s.Store.ListActivityRows(ctx, accountID)
+	if err != nil {
+		return models.LedgerSummary{}, err
+	}
+	realized := RealizedPlFromActivityRows(actRows)
 
 	holdings, err := s.Store.ListHoldings(ctx, accountID)
 	if err != nil {
@@ -93,9 +100,10 @@ func (s *Service) computeLiveSummary(ctx context.Context, accountID string) (mod
 		unrealized += (price - basis) * qty
 	}
 
+	net := realized + unrealized
 	return models.LedgerSummary{
-		NetPL:        unrealized,
-		RealizedPL:   0,
+		NetPL:        net,
+		RealizedPL:   realized,
 		UnrealizedPL: unrealized,
 		CashBalance:  cash,
 		AccountValue: cash + marketValue,

@@ -151,11 +151,112 @@ def _summary_has_materialized_metrics(data: dict[str, bytes]) -> bool:
     return False
 
 
+def _terminal_trade_status_for_pl(status: str) -> bool:
+    s = (status or "").strip().upper()
+    return s in ("COMPLETED", "FILLED")
+
+
+def _realized_pl_fifo_from_ledger_rows(
+    ledger_rows: list[tuple[bytes, dict[str, bytes]]],
+) -> float:
+    """Cumulative realized P&L (FIFO) from TRADE lines — api-go RealizedPlFromActivityRows parity."""
+    events: list[tuple[datetime, bytes, dict[str, bytes], str]] = []
+    for row_key, data in ledger_rows:
+        parts = parse_row_key(row_key)
+        # Row keys under activity_prefix are for this account; do not require parts[2]
+        # to match a short vs padded id (same as api-go scan).
+        if len(parts) != 5 or parts[0] != "L":
+            continue
+        if decode_string(data.get(COL_LEDGER_TYPE, b"")) != "TRADE":
+            continue
+        st = decode_string(data.get(COL_STATUS, b""))
+        if not _terminal_trade_status_for_pl(st):
+            continue
+        sym = _opt_str(data, COL_SYMBOL)
+        if not sym:
+            continue
+        ts_raw = decode_string(data.get(COL_TS, b""))
+        try:
+            t = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=UTC)
+        t = t.astimezone(UTC)
+        act_id = parts[4]
+        events.append((t, row_key, data, act_id))
+    events.sort(key=lambda e: (e[0], e[1].decode("utf-8", errors="replace")))
+
+    def fill_qty(d: dict[str, bytes]) -> float:
+        fq = _opt_float(d, COL_FILLED_QTY)
+        if fq is not None and fq > 0:
+            return fq
+        q = _opt_float(d, COL_QUANTITY)
+        return q if q is not None and q > 0 else 0.0
+
+    def sell_price(d: dict[str, bytes], amount: float, qty: float) -> float:
+        ap = _opt_float(d, COL_AVG_FILL)
+        if ap is not None and ap > 0:
+            return ap
+        p = _opt_float(d, COL_PRICE)
+        if p is not None and p > 0:
+            return p
+        return (amount / qty) if qty > 0 else 0.0
+
+    def take_fifo(
+        lot_queue: list[tuple[float, float]], need: float, sell_px: float
+    ) -> float:
+        r = 0.0
+        rem = need
+        while rem > 1e-9 and lot_queue:
+            lq, uc = lot_queue[0]
+            m = lq if lq < rem else rem
+            r += m * (sell_px - uc)
+            nl = lq - m
+            rem -= m
+            if nl < 1e-9:
+                lot_queue.pop(0)
+            else:
+                lot_queue[0] = (nl, uc)
+        return r
+
+    lots: dict[str, list[tuple[float, float]]] = {}
+    realized = 0.0
+    for _t, _rk, data, _aid in events:
+        sym_u = str(sym).upper() if (sym := _opt_str(data, COL_SYMBOL)) else ""
+        if not sym_u:
+            continue
+        amt = _opt_float(data, COL_AMOUNT)
+        if amt is None:
+            continue
+        d = data
+        if amt < 0:
+            cost = -amt
+            q = fill_qty(d)
+            if q <= 0:
+                continue
+            uc = cost / q
+            lots.setdefault(sym_u, []).append((q, uc))
+        elif amt > 0:
+            q = fill_qty(d)
+            if q <= 0:
+                continue
+            spx = sell_price(d, amt, q)
+            if spx <= 0:
+                continue
+            qlist = lots.setdefault(sym_u, [])
+            realized += take_fifo(qlist, q, spx)
+    return realized
+
+
 def _compute_live_ledger_summary(
     account_id: str, acc_data: dict[str, bytes]
 ) -> LedgerSummary:
     """Point-in-time cash, positions, and unrealized P&L (api-go computeLiveSummary parity)."""
     cash = decode_float(acc_data.get("balance", b"\x00" * 8))
+    l_prefix = _activity_prefix(account_id)
+    l_rows = prefix_scan(TABLE_LEDGER, l_prefix, limit=MAX_ACTIVITY_SCAN_ROWS)
+    realized = _realized_pl_fifo_from_ledger_rows(l_rows)
     market_value = 0.0
     unrealized = 0.0
     prefix = create_row_key(account_id) + b"#"
@@ -175,9 +276,10 @@ def _compute_live_ledger_summary(
         price = decode_float(snap.get("price", b"\x00" * 8))
         market_value += qty * price
         unrealized += (price - basis) * qty
+    net = realized + unrealized
     return LedgerSummary(
-        net_pl=unrealized,
-        realized_pl=0.0,
+        net_pl=net,
+        realized_pl=realized,
         unrealized_pl=unrealized,
         cash_balance=cash,
         account_value=cash + market_value,
@@ -226,7 +328,9 @@ def _in_window(ts_str: str, start: datetime, end: datetime) -> bool:
     summary="Ledger summary",
     description=(
         "P&L and balances for the date range: uses a materialized ledger row when present, "
-        "otherwise a live snapshot from account balance, holdings, and market prices (api-go parity)."
+        "otherwise a live snapshot from account balance, holdings, and market prices; "
+        "realized P&L is derived from TRADE lines (FIFO, COMPLETED/FILLED), and netPL is "
+        "realized + unrealized (api-go parity)."
     ),
 )
 async def get_ledger_summary(

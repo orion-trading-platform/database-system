@@ -28,6 +28,7 @@ func main() {
 
 	if cfg.UseLocalDB {
 		log.Println("In-memory Bigtable mock ready")
+		seedLocalDevTickerIfEmpty(ctx, db)
 	} else {
 		log.Println("Bigtable initialized")
 	}

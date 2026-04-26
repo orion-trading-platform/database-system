@@ -109,6 +109,71 @@ func TestIntegration_LiveSummary_UsesAccountsHoldingsSnapshotsTables(t *testing.
 	}
 }
 
+func TestIntegration_LiveSummary_FIFORealizedPlAndNet(t *testing.T) {
+	// TRADE: buy 10@100, sell 5@120 (FIFO realized 5*(120-100)=100); 5 sh left @100 basis;
+	// mark 150 => unreal 5*50=250; net=350.
+	ctx := context.Background()
+	db := testDB(t)
+	svc := &Service{Store: &Repository{DB: db}}
+	acc := "integ-fifo-1"
+	writeAccount(t, db, acc, "u1", 2000)
+	sym := "ZZAP"
+	pf := func(f float64) *float64 { return &f }
+	tBuy := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
+	tSell := time.Date(2025, 1, 2, 10, 0, 0, 0, time.UTC)
+	revB := database.ReverseTimestamp(tBuy.UnixMicro())
+	revS := database.ReverseTimestamp(tSell.UnixMicro())
+	if err := WriteActivityWithIndex(ctx, db, acc, revB, models.ActivityDetail{
+		ActivityItem: models.ActivityItem{
+			ID:        "buy-1",
+			Timestamp: tBuy.UTC().Format(time.RFC3339),
+			Type:      "TRADE",
+			Status:    "COMPLETED",
+			Symbol:    &sym,
+			Amount:    pf(-1000),
+			Fee:       0,
+		},
+		FilledQuantity: pf(10),
+		AvgFillPrice:   pf(100),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteActivityWithIndex(ctx, db, acc, revS, models.ActivityDetail{
+		ActivityItem: models.ActivityItem{
+			ID:        "sell-1",
+			Timestamp: tSell.UTC().Format(time.RFC3339),
+			Type:      "TRADE",
+			Status:    "COMPLETED",
+			Symbol:    &sym,
+			Amount:    pf(600),
+			Fee:       0,
+		},
+		FilledQuantity: pf(5),
+		AvgFillPrice:   pf(120),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writeHolding(t, db, acc, sym, 5, 100)
+	writeSnapshot(t, db, sym, 150)
+
+	got, err := svc.GetSummary(ctx, acc, "2025-01-01", "2025-01-10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.UnrealizedPL < 249.9 || got.UnrealizedPL > 250.1 {
+		t.Fatalf("unrealized want ~250, got %v", got.UnrealizedPL)
+	}
+	if got.RealizedPL < 99.9 || got.RealizedPL > 100.1 {
+		t.Fatalf("realized want ~100, got %v", got.RealizedPL)
+	}
+	if got.NetPL < 349.9 || got.NetPL > 350.1 {
+		t.Fatalf("net want ~350, got %v", got.NetPL)
+	}
+	if want := 2000.0 + 5*150; got.AccountValue < want-0.1 || got.AccountValue > want+0.1 {
+		t.Fatalf("account value want %v, got %v", want, got.AccountValue)
+	}
+}
+
 func TestIntegration_LiveSummary_SkipsZeroQtyHolding(t *testing.T) {
 	ctx := context.Background()
 	db := testDB(t)

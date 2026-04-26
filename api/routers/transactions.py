@@ -31,6 +31,7 @@ router = APIRouter(prefix="/transactions", tags=["Transactions"])
 @router.post(
     "",
     response_model=TransactionRead,
+    response_model_exclude_none=True,
     status_code=status.HTTP_201_CREATED,
     summary="Record transaction",
     description="Trade, deposit, or withdrawal; also visible under /api/ledger.",
@@ -44,6 +45,13 @@ async def create_transaction(data: TransactionCreate) -> TransactionRead:
         data.amount,
         data.transaction_id,
         data.failure_reason,
+        status=data.status,
+        symbol=data.symbol,
+        quantity=data.quantity,
+        price=data.price,
+        order_id=data.order_id,
+        transfer_id=data.transfer_id,
+        order_type=data.order_type,
     )
     return TransactionRead(
         account_id=data.account_id,
@@ -51,12 +59,20 @@ async def create_transaction(data: TransactionCreate) -> TransactionRead:
         type=data.type,
         amount=data.amount,
         transaction_id=data.transaction_id,
+        status=data.status,
+        symbol=data.symbol,
+        quantity=data.quantity,
+        price=data.price,
+        order_id=data.order_id,
+        transfer_id=data.transfer_id,
+        order_type=data.order_type,
     )
 
 
 @router.get(
     "",
     response_model=TransactionList,
+    response_model_exclude_none=True,
     summary="Get transaction history",
     description="Activity from POST /transactions for this account, newest first.",
 )

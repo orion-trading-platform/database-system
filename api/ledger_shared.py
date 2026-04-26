@@ -77,21 +77,43 @@ def write_transaction_ledger_row(
     amount: float,
     transaction_id: str,
     failure_reason: str | None = None,
+    *,
+    status: str | None = None,
+    symbol: str | None = None,
+    quantity: float | None = None,
+    price: float | None = None,
+    order_id: str | None = None,
+    transfer_id: str | None = None,
+    order_type: str | None = None,
 ) -> None:
     rev_ts = reverse_timestamp(timestamp_us)
     pk = activity_row_key(account_id, rev_ts, transaction_id)
     ts_iso = datetime.fromtimestamp(timestamp_us / 1_000_000, tz=UTC).isoformat()
-    status = "REJECTED" if tx_type == "REJECTED" else "COMPLETED"
+    status_value = "REJECTED" if tx_type == "REJECTED" else "COMPLETED"
+    if status and str(status).strip():
+        status_value = str(status).strip()
     row: dict[str, str | float] = {
         COL_TS: ts_iso,
         COL_LEDGER_TYPE: tx_type,
         COL_AMOUNT: amount,
         COL_FEE: 0.0,
-        COL_STATUS: status,
+        COL_STATUS: status_value,
         COL_SOURCE: TRANSACTIONS_API_SOURCE,
     }
     if failure_reason:
         row[COL_FAILURE] = failure_reason
+    if symbol is not None and str(symbol).strip():
+        row[COL_SYMBOL] = str(symbol).strip()
+    if quantity is not None:
+        row[COL_QUANTITY] = quantity
+    if price is not None:
+        row[COL_PRICE] = price
+    if order_id is not None and str(order_id).strip():
+        row[COL_ORDER_ID] = str(order_id).strip()
+    if transfer_id is not None and str(transfer_id).strip():
+        row[COL_TRANSFER_ID] = str(transfer_id).strip()
+    if order_type is not None and str(order_type).strip():
+        row[COL_ORDER_TYPE] = str(order_type).strip()
     write_row(TABLE_LEDGER, pk, row)
     write_row(
         TABLE_LEDGER,

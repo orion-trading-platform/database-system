@@ -237,7 +237,8 @@ type TransactionList struct {
 	Total        int               `json:"total"`
 }
 
-// LedgerSummary is P&L and cash metrics for a date range.
+// LedgerSummary is P&L and cash metrics for a date range. When the live (non-materialized)
+// path is used, netPL is realizedPL + unrealizedPL (cumulative trading P&L).
 type LedgerSummary struct {
 	NetPL        float64 `json:"netPL"`
 	RealizedPL   float64 `json:"realizedPL"`

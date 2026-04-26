@@ -333,6 +333,65 @@ func TestService_GetSummary_FallbackFromLiveState(t *testing.T) {
 	}
 }
 
+func TestService_GetSummary_Fallback_CombinesRealizedAndUnrealized(t *testing.T) {
+	acc := "pl-live"
+	sym := "AAPL"
+	tBuy := time.Date(2025, 1, 1, 10, 0, 0, 0, time.UTC)
+	tSell := time.Date(2025, 1, 2, 10, 0, 0, 0, time.UTC)
+	p := func(f float64) *float64 { return &f }
+	actRows := []Row{
+		{
+			Key: ActivityRowKey(acc, database.ReverseTimestamp(tBuy.UnixMicro()), "b1"),
+			Data: EncodedActivityCells(models.ActivityDetail{
+				ActivityItem: models.ActivityItem{
+					ID: "b1", Timestamp: tBuy.UTC().Format(time.RFC3339), Type: "TRADE",
+					Status: "COMPLETED", Symbol: &sym, Amount: p(-1000), Fee: 0,
+				},
+				FilledQuantity: p(10), AvgFillPrice: p(100),
+			}),
+		},
+		{
+			Key: ActivityRowKey(acc, database.ReverseTimestamp(tSell.UnixMicro()), "s1"),
+			Data: EncodedActivityCells(models.ActivityDetail{
+				ActivityItem: models.ActivityItem{
+					ID: "s1", Timestamp: tSell.UTC().Format(time.RFC3339), Type: "TRADE",
+					Status: "COMPLETED", Symbol: &sym, Amount: p(600), Fee: 0,
+				},
+				FilledQuantity: p(5), AvgFillPrice: p(120),
+			}),
+		},
+	}
+	store := &fakeLedgerStore{
+		account:    map[string][]byte{accountBalanceCol: database.EncodeFloat(2000)},
+		activities: actRows,
+		holdings: []Row{{
+			Key: "acct#AAPL",
+			Data: map[string][]byte{
+				holdingQtyCol:   database.EncodeFloat(5),
+				holdingBasisCol: database.EncodeFloat(100),
+			},
+		}},
+		snapshots: map[string]map[string][]byte{
+			"AAPL": {snapshotPriceCol: database.EncodeFloat(150)},
+		},
+	}
+	svc := &Service{Store: store}
+	got, err := svc.GetSummary(context.Background(), "any", "2025-01-01", "2025-01-07")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Realized: 5 sold @120 vs 100 basis = 100. Unreal: 5*(150-100)=250. Net: 350.
+	if got.UnrealizedPL < 249.9 || got.UnrealizedPL > 250.1 {
+		t.Fatalf("unrealized want ~250, got %v", got.UnrealizedPL)
+	}
+	if got.RealizedPL < 99.9 || got.RealizedPL > 100.1 {
+		t.Fatalf("realized want ~100, got %v", got.RealizedPL)
+	}
+	if got.NetPL < 349.9 || got.NetPL > 350.1 {
+		t.Fatalf("net want ~350, got %v", got.NetPL)
+	}
+}
+
 func TestService_GetSummary_FallbackSkipsMissingSnapshot(t *testing.T) {
 	// Holding for a symbol with no snapshot is skipped; we don't fabricate value.
 	store := &fakeLedgerStore{

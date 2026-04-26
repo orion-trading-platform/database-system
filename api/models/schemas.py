@@ -271,6 +271,13 @@ class TransactionCreate(BaseModel):
             "Required when type=REJECTED; ignored otherwise."
         ),
     )
+    status: str | None = None
+    symbol: str | None = None
+    quantity: float | None = None
+    price: float | None = None
+    order_id: str | None = None
+    transfer_id: str | None = None
+    order_type: str | None = None
 
     @model_validator(mode="after")
     def _require_failure_reason_when_rejected(self) -> "TransactionCreate":
@@ -287,6 +294,13 @@ class TransactionRead(BaseModel):
     type: str
     amount: float
     transaction_id: str
+    status: str | None = None
+    symbol: str | None = None
+    quantity: float | None = None
+    price: float | None = None
+    order_id: str | None = None
+    transfer_id: str | None = None
+    order_type: str | None = None
 
 
 class TransactionList(BaseModel):

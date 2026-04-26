@@ -129,11 +129,13 @@ run_suite() {
     echo "$S_POS" | jq -e "((.unrealizedPL - ${EXP_UNREAL}) | abs) < 0.05" >/dev/null \
       || die "${LABEL}: expected unrealizedPL ~ ${EXP_UNREAL}, got $(echo "$S_POS" | jq -c .)"
     echo "$S_POS" | jq -e "((.netPL - ${EXP_UNREAL}) | abs) < 0.05" >/dev/null \
-      || die "${LABEL}: expected netPL ~ ${EXP_UNREAL}, got $(echo "$S_POS" | jq -c .)"
+      || die "${LABEL}: expected netPL ~ ${EXP_UNREAL} (unreal+realized, no open trades in ledger), got $(echo "$S_POS" | jq -c .)"
+    echo "$S_POS" | jq -e "((.netPL - .unrealizedPL - .realizedPL) | abs) < 0.05" >/dev/null \
+      || die "${LABEL}: netPL should be unrealizedPL + realizedPL, got $(echo "$S_POS" | jq -c .)"
     echo "$S_POS" | jq -e "((.accountValue - .cashBalance - ${MV}) | abs) < 0.05" >/dev/null \
       || die "${LABEL}: expected accountValue ~= cash + market value (${MV}), got $(echo "$S_POS" | jq -c .)"
     echo "$S_POS" | jq -e '(.realizedPL | abs) < 0.01' >/dev/null \
-      || die "${LABEL}: expected realizedPL ~ 0 on live summary, got $(echo "$S_POS" | jq -c .)"
+      || die "${LABEL}: expected realizedPL ~ 0 (no TRADE lines yet), got $(echo "$S_POS" | jq -c .)"
 
     local S_POS_PAD
     S_POS_PAD="$(fetch_summary "$PAD" "$START" "$END")"
