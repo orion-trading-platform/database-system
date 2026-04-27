@@ -166,3 +166,92 @@ func (h *SnapshotsHandler) UpdateSnapshot(w http.ResponseWriter, r *http.Request
 		LastUpdated:    &ts,
 	})
 }
+
+// UpdateSnapshotsBulk handles PUT /snapshots/bulk.
+// It is intentionally equivalent to many PUT /snapshots calls:
+// tickers must already exist, and this endpoint does not create ticker rows.
+func (h *SnapshotsHandler) UpdateSnapshotsBulk(w http.ResponseWriter, r *http.Request) {
+	var req models.MarketSnapshotBulkUpdate
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+
+	if len(req.Snapshots) == 0 {
+		writeError(w, http.StatusBadRequest, "No snapshots provided")
+		return
+	}
+
+	// Last write wins for duplicate symbols in the same request.
+	bySymbol := make(map[string]models.MarketSnapshotUpdate)
+	order := make([]string, 0, len(req.Snapshots))
+
+	for _, snapshot := range req.Snapshots {
+		symbol := strings.ToUpper(strings.TrimSpace(snapshot.TickerSymbol))
+		if symbol == "" {
+			continue
+		}
+
+		if snapshot.Price == nil {
+			writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("price is required for %s", symbol))
+			return
+		}
+
+		if _, exists := bySymbol[symbol]; !exists {
+			order = append(order, symbol)
+		}
+
+		snapshot.TickerSymbol = symbol
+		bySymbol[symbol] = snapshot
+	}
+
+	if len(order) == 0 {
+		writeError(w, http.StatusBadRequest, "No valid snapshots provided")
+		return
+	}
+
+	// Match single PUT /snapshots semantics: all tickers must already exist.
+	missing := make([]string, 0)
+	for _, symbol := range order {
+		tickerKey := fmt.Sprintf("ticker#%s", symbol)
+		tickerData, err := h.Rows.ReadRow(r.Context(), database.TableTickers, tickerKey)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if tickerData == nil {
+			missing = append(missing, symbol)
+		}
+	}
+
+	if len(missing) > 0 {
+		writeError(w, http.StatusNotFound, fmt.Sprintf("Ticker not found: %s", strings.Join(missing, ", ")))
+		return
+	}
+
+	nowUs := float64(time.Now().UnixMicro())
+
+	for _, symbol := range order {
+		snapshot := bySymbol[symbol]
+
+		dailyChange := 0.0
+		if snapshot.DailyChangePct != nil {
+			dailyChange = *snapshot.DailyChangePct
+		}
+
+		snapshotKey := fmt.Sprintf("snapshot#%s", symbol)
+		if err := h.Rows.WriteRow(r.Context(), database.TableSnapshots, snapshotKey, map[string]interface{}{
+			"price":            *snapshot.Price,
+			"daily_change_pct": dailyChange,
+			"last_updated":     nowUs,
+		}); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+
+	writeJSON(w, http.StatusOK, models.MarketSnapshotBulkResponse{
+		Upserted:      len(order),
+		TotalReceived: len(req.Snapshots),
+	})
+}

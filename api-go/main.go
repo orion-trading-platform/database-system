@@ -130,6 +130,7 @@ func main() {
 	snapshotsH := &handlers.SnapshotsHandler{Rows: db}
 	r.Get("/snapshots", snapshotsH.GetSnapshots)
 	r.Put("/snapshots", snapshotsH.UpdateSnapshot) // internal: market data service
+	r.Put("/snapshots/bulk", snapshotsH.UpdateSnapshotsBulk) 
 
 	// Market Data
 	marketDataH := &handlers.MarketDataHandler{Rows: db}

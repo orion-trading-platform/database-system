@@ -169,6 +169,18 @@ class MarketSnapshotUpdate(BaseModel):
     price: Decimal
     daily_change_pct: Decimal | None = None
 
+class MarketSnapshotBulkUpdate(BaseModel):
+    """Schema for bulk updating market snapshots."""
+
+    snapshots: list[MarketSnapshotUpdate]
+
+
+class MarketSnapshotBulkResponse(BaseModel):
+    """Schema for bulk market snapshot update response."""
+
+    upserted: int
+    total_received: int
+
 
 class MarketSnapshotList(BaseModel):
     """Schema for list of market snapshots."""

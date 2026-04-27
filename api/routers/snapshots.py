@@ -14,7 +14,13 @@ from database.bigtable import (
     read_row,
     write_row,
 )
-from models.schemas import MarketSnapshotList, MarketSnapshotRead, MarketSnapshotUpdate
+from models.schemas import (
+    MarketSnapshotBulkResponse,
+    MarketSnapshotBulkUpdate,
+    MarketSnapshotList,
+    MarketSnapshotRead,
+    MarketSnapshotUpdate,
+)
 
 router = APIRouter(prefix="/snapshots", tags=["Market Snapshots"])
 
@@ -43,6 +49,8 @@ def _data_to_snapshot(row_key: bytes, data: dict) -> MarketSnapshotRead:
         last_updated=last_updated,
     )
 
+def _normalize_symbol(symbol: str) -> str:
+    return symbol.strip().upper()
 
 @router.get(
     "",
@@ -115,4 +123,73 @@ async def update_snapshot(data: MarketSnapshotUpdate) -> MarketSnapshotRead:
         price=data.price,
         daily_change_pct=data.daily_change_pct,
         last_updated=datetime.fromtimestamp(now_us / 1_000_000, tz=UTC),
+    )
+
+@router.put(
+    "/bulk",
+    response_model=MarketSnapshotBulkResponse,
+    summary="Bulk update market snapshots",
+    description=(
+        "Bulk update cached market snapshots. This is equivalent to multiple "
+        "PUT /snapshots calls and requires tickers to already exist."
+    ),
+)
+async def update_snapshots_bulk(
+    data: MarketSnapshotBulkUpdate,
+) -> MarketSnapshotBulkResponse:
+    """Bulk update market snapshots for existing tickers only."""
+    if not data.snapshots:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No snapshots provided",
+        )
+
+    # Last write wins for duplicate symbols in the same request.
+    snapshots_by_symbol: dict[str, MarketSnapshotUpdate] = {}
+    for snapshot in data.snapshots:
+        symbol = _normalize_symbol(snapshot.ticker_symbol)
+        if not symbol:
+            continue
+
+        snapshot.ticker_symbol = symbol
+        snapshots_by_symbol[symbol] = snapshot
+
+    if not snapshots_by_symbol:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No valid snapshots provided",
+        )
+
+    # Match single PUT /snapshots semantics: ticker must already exist.
+    missing_symbols: list[str] = []
+    for symbol in snapshots_by_symbol:
+        ticker_key = f"ticker#{symbol}".encode()
+        if not read_row(TABLE_TICKERS, ticker_key):
+            missing_symbols.append(symbol)
+
+    if missing_symbols:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Ticker not found: {', '.join(missing_symbols)}",
+        )
+
+    now_us = time.time() * 1_000_000
+
+    for symbol, snapshot in snapshots_by_symbol.items():
+        snapshot_key = f"snapshot#{symbol}".encode()
+        write_row(
+            TABLE_SNAPSHOTS,
+            snapshot_key,
+            {
+                "price": float(snapshot.price),
+                "daily_change_pct": float(snapshot.daily_change_pct)
+                if snapshot.daily_change_pct is not None
+                else 0.0,
+                "last_updated": now_us,
+            },
+        )
+
+    return MarketSnapshotBulkResponse(
+        upserted=len(snapshots_by_symbol),
+        total_received=len(data.snapshots),
     )

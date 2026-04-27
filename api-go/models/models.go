@@ -125,6 +125,15 @@ type MarketSnapshotUpdate struct {
 	DailyChangePct *float64 `json:"daily_change_pct,omitempty"`
 }
 
+type MarketSnapshotBulkUpdate struct {
+	Snapshots []MarketSnapshotUpdate `json:"snapshots"`
+}
+
+type MarketSnapshotBulkResponse struct {
+	Upserted      int `json:"upserted"`
+	TotalReceived int `json:"total_received"`
+}
+
 type MarketSnapshotList struct {
 	Snapshots []MarketSnapshotRead `json:"snapshots"`
 	Total     int                  `json:"total"`
