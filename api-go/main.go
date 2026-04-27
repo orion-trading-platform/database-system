@@ -42,7 +42,7 @@ func main() {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Service-Key")
 			if r.Method == "OPTIONS" {
 				w.WriteHeader(http.StatusOK)
 				return
@@ -111,6 +111,10 @@ func main() {
 
 	// Tickers
 	tickersH := &handlers.TickersHandler{Rows: db}
+	r.Group(func(r chi.Router) {
+		r.Use(handlers.RequireServiceKey(cfg.ServiceAuthKey))
+		r.Post("/tickers/bulk", tickersH.BulkUpsertTickers)
+	})
 	r.Get("/tickers", tickersH.ListTickers)
 
 	// Watchlists

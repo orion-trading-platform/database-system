@@ -117,6 +117,18 @@ class TickerList(BaseModel):
     total: int
 
 
+class TickerBulkRequest(BaseModel):
+    """Request body for POST /tickers/bulk (internal; service key)."""
+
+    symbols: list[str]
+
+
+class TickerBulkResponse(BaseModel):
+    """Response for POST /tickers/bulk."""
+
+    upserted: int
+
+
 class WatchlistAdd(BaseModel):
     """Schema for adding a ticker to watchlist."""
 

@@ -88,6 +88,10 @@ func newIntegrationHarness(t *testing.T) *integrationHarness {
 	r.Post("/market-data/ticks", marketH.CreateTick)
 	r.Get("/market-data/history", marketH.GetHistory)
 
+	r.Group(func(r chi.Router) {
+		r.Use(RequireServiceKey(integrationServiceKey))
+		r.Post("/tickers/bulk", tickersH.BulkUpsertTickers)
+	})
 	r.Get("/tickers", tickersH.ListTickers)
 	r.Get("/snapshots", snapH.GetSnapshots)
 	r.Put("/snapshots", snapH.UpdateSnapshot)
@@ -469,6 +473,33 @@ func TestIntegration_HTTP_MarketTicksAndSnapshots(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("SNPT snapshot not in list: %+v", snapList)
+	}
+}
+
+func TestIntegration_HTTP_BulkTickersThenPutSnapshot(t *testing.T) {
+	h := newIntegrationHarness(t)
+	body := `{"symbols":["ZZBULK1","zzbulk1"," MSFT "]}`
+	req := httptest.NewRequest(http.MethodPost, "/tickers/bulk", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Service-Key", integrationServiceKey)
+	w := h.serve(req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("bulk: %d %s", w.Code, w.Body.String())
+	}
+	var br models.TickerBulkResponse
+	if err := json.NewDecoder(w.Body).Decode(&br); err != nil {
+		t.Fatal(err)
+	}
+	if br.Upserted != 2 {
+		t.Fatalf("upserted want 2 got %d", br.Upserted)
+	}
+	su := models.MarketSnapshotUpdate{TickerSymbol: "ZZBULK1", Price: ptrFloat64(100.0)}
+	sb, _ := json.Marshal(su)
+	req = httptest.NewRequest(http.MethodPut, "/snapshots", bytes.NewBuffer(sb))
+	req.Header.Set("Content-Type", "application/json")
+	w = h.serve(req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("put snapshot: %d %s", w.Code, w.Body.String())
 	}
 }
 

@@ -105,6 +105,24 @@ func (h *AuthHandler) RequireAuthOrServiceKey(key string) func(http.Handler) htt
 	}
 }
 
+// RequireServiceKey returns middleware that accepts only X-Service-Key matching key.
+// If key is empty (misconfiguration), responds with 503.
+func RequireServiceKey(key string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if key == "" {
+				writeError(w, http.StatusServiceUnavailable, "Service key not configured")
+				return
+			}
+			if r.Header.Get("X-Service-Key") != key {
+				writeError(w, http.StatusUnauthorized, "Invalid or missing service key")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // --- Argon2id helpers ---
 
 func encodeArgon2Hash(salt, hash []byte) string {

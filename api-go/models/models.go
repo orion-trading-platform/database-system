@@ -88,6 +88,16 @@ type TickerList struct {
 	Total   int          `json:"total"`
 }
 
+// TickerBulkRequest is the body for POST /tickers/bulk (internal; service key).
+type TickerBulkRequest struct {
+	Symbols []string `json:"symbols"`
+}
+
+// TickerBulkResponse reports how many ticker rows were upserted after deduplication.
+type TickerBulkResponse struct {
+	Upserted int `json:"upserted"`
+}
+
 type WatchlistAdd struct {
 	Ticker string `json:"ticker"`
 }

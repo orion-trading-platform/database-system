@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"trading-platform-api-go/database"
 	"trading-platform-api-go/ledger"
 	"trading-platform-api-go/models"
@@ -479,6 +481,81 @@ func TestListTickers_Search(t *testing.T) {
 	json.NewDecoder(w.Body).Decode(&result)
 	if result.Total != 1 {
 		t.Errorf("total = %d, want 1 (only Apple)", result.Total)
+	}
+}
+
+func TestBulkUpsertTickers_Direct(t *testing.T) {
+	db := newTestDB(t)
+	h := &TickersHandler{Rows: db}
+	body := `{"symbols":["a","A","  b  "]}`
+	req := httptest.NewRequest(http.MethodPost, "/tickers/bulk", bytes.NewBufferString(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.BulkUpsertTickers(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("code %d %s", w.Code, w.Body.String())
+	}
+	var resp models.TickerBulkResponse
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Upserted != 2 {
+		t.Fatalf("upserted = %d, want 2 (dedupe A + B)", resp.Upserted)
+	}
+}
+
+func TestBulkUpsertTickers_EmptyAfterNormalize(t *testing.T) {
+	db := newTestDB(t)
+	h := &TickersHandler{Rows: db}
+	req := httptest.NewRequest(http.MethodPost, "/tickers/bulk", bytes.NewBufferString(`{"symbols":["  ","\t"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.BulkUpsertTickers(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("code %d want 400: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestRequireServiceKey_Middleware(t *testing.T) {
+	db := newTestDB(t)
+	h := &TickersHandler{Rows: db}
+	r := chi.NewRouter()
+	r.Use(RequireServiceKey("integration-secret"))
+	r.Post("/tickers/bulk", h.BulkUpsertTickers)
+	req := httptest.NewRequest(http.MethodPost, "/tickers/bulk", bytes.NewBufferString(`{"symbols":["Z"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("no key: status %d", w.Code)
+	}
+	req.Header.Set("X-Service-Key", "wrong")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong key: status %d", w.Code)
+	}
+	req.Header.Set("X-Service-Key", "integration-secret")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("good key: status %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestRequireServiceKey_MisconfiguredEmptyKey(t *testing.T) {
+	db := newTestDB(t)
+	h := &TickersHandler{Rows: db}
+	r := chi.NewRouter()
+	r.Use(RequireServiceKey(""))
+	r.Post("/tickers/bulk", h.BulkUpsertTickers)
+	req := httptest.NewRequest(http.MethodPost, "/tickers/bulk", bytes.NewBufferString(`{"symbols":["Z"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Service-Key", "x")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("empty configured key: status %d", w.Code)
 	}
 }
 

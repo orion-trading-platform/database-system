@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"sort"
 	"strconv"
@@ -101,4 +102,52 @@ func (h *TickersHandler) ListTickers(w http.ResponseWriter, r *http.Request) {
 		Tickers: tickers,
 		Total:   total,
 	})
+}
+
+// normalizeBulkSymbols trims, uppercases, drops empty, dedupes (first-wins order).
+func normalizeBulkSymbols(raw []string) []string {
+	seen := make(map[string]struct{})
+	var out []string
+	for _, s := range raw {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		s = strings.ToUpper(s)
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	return out
+}
+
+// BulkUpsertTickers handles POST /tickers/bulk (protected by RequireServiceKey in main).
+func (h *TickersHandler) BulkUpsertTickers(w http.ResponseWriter, r *http.Request) {
+	var req models.TickerBulkRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "Invalid request body")
+		return
+	}
+	symbols := normalizeBulkSymbols(req.Symbols)
+	if len(symbols) == 0 {
+		writeError(w, http.StatusBadRequest, "No valid symbols after normalization")
+		return
+	}
+
+	for _, sym := range symbols {
+		key := "ticker#" + sym
+		err := h.Rows.WriteRow(r.Context(), database.TableTickers, key, map[string]interface{}{
+			"company_name": sym,
+			"sector":       "",
+			"is_active":    "True",
+		})
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+
+	writeJSON(w, http.StatusOK, models.TickerBulkResponse{Upserted: len(symbols)})
 }

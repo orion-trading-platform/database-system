@@ -1,15 +1,29 @@
 """Tickers API endpoints (Bigtable)."""
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query, status
 
 from database.bigtable import (
     TABLE_TICKERS,
     decode_string,
     prefix_scan,
+    write_row,
 )
-from models.schemas import TickerList, TickerRead
+from dependencies import ServiceKeyDep
+from models.schemas import TickerBulkRequest, TickerBulkResponse, TickerList, TickerRead
 
 router = APIRouter(prefix="/tickers", tags=["Tickers"])
+
+
+def _normalize_bulk_symbols(raw: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for s in raw:
+        t = s.strip().upper()
+        if not t or t in seen:
+            continue
+        seen.add(t)
+        out.append(t)
+    return out
 
 
 def _data_to_ticker(row_key: bytes, data: dict) -> TickerRead:
@@ -24,6 +38,36 @@ def _data_to_ticker(row_key: bytes, data: dict) -> TickerRead:
         sector=sector,
         is_active=is_active,
     )
+
+
+@router.post(
+    "/bulk",
+    response_model=TickerBulkResponse,
+    summary="Bulk upsert tickers (internal)",
+    description="Upsert ticker# rows for the given symbol list. Requires X-Service-Key.",
+)
+async def bulk_upsert_tickers(
+    data: TickerBulkRequest, _: ServiceKeyDep
+) -> TickerBulkResponse:
+    """Create or update ticker directory rows; idempotent for the same symbol."""
+    symbols = _normalize_bulk_symbols(data.symbols)
+    if not symbols:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No valid symbols after normalization",
+        )
+    for sym in symbols:
+        key = f"ticker#{sym}".encode()
+        write_row(
+            TABLE_TICKERS,
+            key,
+            {
+                "company_name": sym,
+                "sector": "",
+                "is_active": "True",
+            },
+        )
+    return TickerBulkResponse(upserted=len(symbols))
 
 
 @router.get(

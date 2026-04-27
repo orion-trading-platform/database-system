@@ -60,6 +60,7 @@ Auth uses **Argon2id** (m=65536, t=3, p=4, salt=16 B, hash=32 B, PHC string form
 | `POST /watchlists/{u_id}` | `Users`; **`ticker#{symbol}`** on `Tickers`; existing **`watchlist#{u_id:020d}#{ticker}`** | one `Watchlists` row **`watchlist#{u_id:020d}#{ticker}`** |
 | `DELETE /watchlists/{u_id}/{ticker}` | **`watchlist#{u_id:020d}#{ticker}`** | delete that row |
 | `GET /tickers` | prefix **`ticker#`** on `Tickers`, limit **10000**, filter/paginate in memory | — |
+| `POST /tickers/bulk` | — | upsert many **`ticker#{symbol}`** (internal, **`X-Service-Key`** only; idempotent) so e.g. market data can register symbols before **`PUT /snapshots`** |
 
 ### Market data and snapshots
 

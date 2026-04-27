@@ -1,5 +1,6 @@
 """Tests for /tickers HTTP endpoints."""
 
+from config import settings
 from database import bigtable as bt
 
 
@@ -111,3 +112,54 @@ class TestListTickers:
         data = response.json()
         assert data["total"] >= 3
         assert len(data["tickers"]) == 1
+
+
+class TestBulkUpsertTickers:
+    BULK_SVC = "pytest-bulk-service-key"
+
+    def test_requires_service_key(self, client, monkeypatch):
+        # If no key is configured, endpoint returns 503; set a key so missing header → 401.
+        monkeypatch.setattr(
+            settings, "service_auth_key", "configured-for-auth-test", raising=False
+        )
+        r = client.post("/tickers/bulk", json={"symbols": ["AB"]})
+        assert r.status_code == 401
+
+    def test_wrong_service_key(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "service_auth_key", self.BULK_SVC, raising=False)
+        r = client.post(
+            "/tickers/bulk",
+            json={"symbols": ["AB"]},
+            headers={"X-Service-Key": "not-the-key"},
+        )
+        assert r.status_code == 401
+
+    def test_service_key_not_configured(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "service_auth_key", "", raising=False)
+        r = client.post(
+            "/tickers/bulk",
+            json={"symbols": ["AB"]},
+            headers={"X-Service-Key": "anything"},
+        )
+        assert r.status_code == 503
+
+    def test_bulk_upsert_dedupes_and_counts(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "service_auth_key", self.BULK_SVC, raising=False)
+        r = client.post(
+            "/tickers/bulk",
+            json={"symbols": ["qqaa1", "QQAA1", "  ZZ99  "]},
+            headers={"X-Service-Key": self.BULK_SVC},
+        )
+        assert r.status_code == 200
+        assert r.json() == {"upserted": 2}
+        found = client.get("/tickers?search=ZZ99").json()["tickers"]
+        assert any(t["ticker_symbol"] == "ZZ99" for t in found)
+
+    def test_empty_after_normalize_400(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "service_auth_key", self.BULK_SVC, raising=False)
+        r = client.post(
+            "/tickers/bulk",
+            json={"symbols": ["  ", ""]},
+            headers={"X-Service-Key": self.BULK_SVC},
+        )
+        assert r.status_code == 400
