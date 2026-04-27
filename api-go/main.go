@@ -149,6 +149,7 @@ func main() {
 	r.Put("/holdings/{acc_id}", holdingsH.UpdateHolding)          // internal: trading engine
 	r.Group(func(r chi.Router) {
 		r.Use(serviceOrUser)
+		r.Get("/holdings/_active_tickers", holdingsH.GetActiveTickers) // internal: trading engine
 		r.Get("/holdings/{acc_id}/{ticker}", holdingsH.GetHolding)
 	})
 	r.Group(func(r chi.Router) {

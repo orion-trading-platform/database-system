@@ -3,6 +3,8 @@ package handlers
 import (
 	"encoding/json"
 	"net/http"
+	"sort"
+	"strings"
 
 	"trading-platform-api-go/database"
 	"trading-platform-api-go/models"
@@ -11,6 +13,42 @@ import (
 // HoldingsHandler handles holdings endpoints.
 type HoldingsHandler struct {
 	Rows bigtableRows
+}
+
+// GetActiveTickers handles GET /holdings/_active_tickers — service-only.
+// Returns the distinct ticker symbols held with qty != 0 across all accounts,
+// used by the trading-engine market-data subscription.
+func (h *HoldingsHandler) GetActiveTickers(w http.ResponseWriter, r *http.Request) {
+	if !IsServiceAuth(r.Context()) {
+		writeError(w, http.StatusForbidden, "Service-only endpoint")
+		return
+	}
+
+	rows, err := h.Rows.PrefixScan(r.Context(), database.TableHoldings, "", 10000)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	seen := make(map[string]struct{})
+	for _, row := range rows {
+		parts := database.ParseRowKey(row.RowKey)
+		if len(parts) < 2 {
+			continue
+		}
+		if database.DecodeFloat(row.Data["qty"]) == 0 {
+			continue
+		}
+		seen[strings.ToUpper(parts[len(parts)-1])] = struct{}{}
+	}
+
+	tickers := make([]string, 0, len(seen))
+	for t := range seen {
+		tickers = append(tickers, t)
+	}
+	sort.Strings(tickers)
+
+	writeJSON(w, http.StatusOK, map[string]any{"tickers": tickers})
 }
 
 // GetHoldings handles GET /holdings/{acc_id}

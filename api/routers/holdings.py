@@ -25,6 +25,37 @@ router = APIRouter(prefix="/holdings", tags=["Holdings"])
 
 
 @router.get(
+    "/_active_tickers",
+    summary="Distinct held tickers (service)",
+    description=(
+        "Returns the set of ticker symbols currently held with qty != 0 across "
+        "all accounts. Used by the trading-engine market-data subscription."
+    ),
+)
+async def list_active_tickers(
+    caller_user_id: str | None = Depends(require_auth_or_service_key),
+) -> dict:
+    if caller_user_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Service-only endpoint",
+        )
+    # Account ids are zero-padded to 20 digits in create_row_key, so every
+    # holdings row key starts with "0". A wider scan would need an empty-prefix
+    # variant of prefix_scan, which _validate_row_key currently rejects.
+    rows = prefix_scan(TABLE_HOLDINGS, b"0", limit=10000)
+    tickers: set[str] = set()
+    for row_key, data in rows:
+        parts = parse_row_key(row_key)
+        if len(parts) < 2:
+            continue
+        if decode_float(data.get("qty", b"\x00" * 8)) == 0:
+            continue
+        tickers.add(parts[-1].upper())
+    return {"tickers": sorted(tickers)}
+
+
+@router.get(
     "/{acc_id}",
     response_model=PortfolioRead,
     summary="Get portfolio holdings",
