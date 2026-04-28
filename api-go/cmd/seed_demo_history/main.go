@@ -30,17 +30,19 @@ func main() {
 	defer db.Close()
 
 	today := time.Now().UTC()
-	startValue := 100000.0
+	startValue := 9600.0
+	targetValue := 10802.65
 
 	for i := 29; i >= 0; i-- {
 		day := today.AddDate(0, 0, -i).Format("2006-01-02")
 		t := float64(29 - i)
 
-		accountValue := startValue + 700*t + 1800*math.Sin(t/3.0)
+		progress := t / 29.0
+		accountValue := startValue + (targetValue-startValue)*progress + 120*math.Sin(t/3.0)*progress*(1-progress)
 		netPL := accountValue - startValue
 		realizedPL := netPL * 0.45
 		unrealizedPL := netPL - realizedPL
-		cash := 35000.0 - 150*t + 500*math.Sin(t/5.0)
+		cash := 10000.0
 
 		summary := models.LedgerSummary{
 			NetPL:        round2(netPL),
