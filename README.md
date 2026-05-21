@@ -1,103 +1,153 @@
-# Trading Platform API
+# Orion Database, Auth, and Ledger API
 
-Backend for a trading platform: **Go** in `api-go/` is intended for **deployment** against GCP Bigtable. **FastAPI** in `api/` drives **local development**, **pytest**, Scalar docs, and an **in-memory Bigtable mock** so you can work without GCP.
+System-of-record service for the Orion paper-trading platform. This repository owns authentication, user accounts, balances, holdings, order persistence, market snapshots, transactions, and ledger/accounting views.
 
-**Architecture overview:** [docs/architecture.md](docs/architecture.md)
+There are two implementation paths:
 
-## For Other Teams: Using This API
+- **`api/` — Python FastAPI:** local development, pytest, Scalar/OpenAPI docs, and an in-memory Bigtable-compatible store so the platform can run without GCP.
+- **`api-go/` — Go + Chi:** deployment-oriented API backed by Google Cloud Bigtable, with matching storage semantics and validation behavior where implemented.
 
-### Quick Start (Local Development)
+Architecture details are documented in [`docs/architecture.md`](docs/architecture.md).
 
-By default the Python app runs against the in-memory mock (equivalent to **`USE_LOCAL_DB=true`** when the variable is unset). Copy **`.env.example`** to **`.env`** if you want to override settings or use real Bigtable.
+## Responsibilities
+
+- **Auth:** email/password auth, Google login support, JWT access/refresh tokens, refresh-token revocation, password reset, password change, account deletion, reCAPTCHA checks, Argon2id password hashing.
+- **Accounts:** account creation, cash balance reads/updates, optimistic balance versioning, authenticated `GET /auth/me/accounts` flow.
+- **Holdings:** current positions, active held-ticker discovery for market-data cache warming, and holding updates from order settlement.
+- **Orders:** storage and status updates for pending, partially filled, filled, cancelled, and rejected orders.
+- **Transactions and ledger:** unified ledger rows for trades, deposits, withdrawals, rejected/cancelled events, account summaries, activity lists, detail drawer lookups, and historical portfolio values.
+- **Market data persistence:** ticker directory, cached stock snapshots, and historical market-data tick ingestion.
+- **Operational parity:** Python local-dev routes and Go deployment routes share row-key conventions, ledger semantics, and test coverage where possible.
+
+## Local development: Python API
+
+The Python app defaults to the in-memory Bigtable mock when `USE_LOCAL_DB` is unset or `true`. This is the recommended path for local development.
 
 ```bash
-cd api
-
-cp .env.example .env   # optional unless you change defaults or use GCP
-
-# IMPORTANT: You must generate secure JWT secrets for the API to start.
-# Run these commands and paste the output into your .env file:
-# python3 -c "import secrets; print(f'ACCESS_SECRET_KEY={secrets.token_hex(32)}')"
-# python3 -c "import secrets; print(f'REFRESH_SECRET_KEY={secrets.token_hex(32)}')"
+git clone https://github.com/orion-trading-platform/database-system.git
+cd database-system/api
 
 uv sync
+cp .env.example .env
+```
 
-# Optional: seed with explicit counts. On first startup the app also auto-seeds
-# when storage is empty and the in-memory backend is active.
-# After seeding, the console prints startDate/endDate pairs for /api/ledger/summary
-# (current UTC month and last 7 days). Use --as-of YYYY-MM-DD to fix the anchor day.
+Generate secure local JWT secrets and paste them into `.env`:
+
+```bash
+python3 -c "import secrets; print('ACCESS_SECRET_KEY=' + secrets.token_hex(32))"
+python3 -c "import secrets; print('REFRESH_SECRET_KEY=' + secrets.token_hex(32))"
+```
+
+Run the API:
+
+```bash
+uv run uvicorn main:app --reload --port 8000
+```
+
+Open `http://localhost:8000/docs` for Scalar API documentation.
+
+On first startup with the in-memory backend, the app auto-seeds demo users, tickers, ledger data, and coverage data if storage is empty. You can also seed manually:
+
+```bash
 uv run python seed.py
-
-uv run uvicorn main:app --reload --port 8000
 ```
 
-Open http://localhost:8000/docs for interactive API documentation.
-
-For **real GCP Bigtable**, set **`USE_LOCAL_DB=false`** and provide **`BIGTABLE_PROJECT_ID`** and **`BIGTABLE_INSTANCE_ID`** in **`.env`**. **`pytest`** always uses the in-memory backend regardless of **`.env`**.
-
-### Quick Start (Docker)
-
-From the **`api/`** directory, Compose builds and runs the service. **`docker-compose.yml` sets `USE_LOCAL_DB=false`**, so the container expects reachable GCP Bigtable credentials in **`.env`**, not the local mock.
+## Local development: Go API
 
 ```bash
-cd api
-docker compose up -d --build
-```
-
-The API will be available at http://localhost:8000/docs.
-
----
-
-## For Contributors: Development Setup
-
-### Prerequisites
-
-- Python 3.11+
-- [uv](https://docs.astral.sh/uv/) package manager
-
-Use **`uv run`** so the project virtual environment is used. **`uv sync`** installs runtime + default **dev** group (pytest, ruff, httpx).
-
-### Setup
-
-```bash
-git clone <repo-url>
-cd 413-database-system/api
-uv sync
-cp .env.example .env   # optional
-```
-
-### Development Workflow
-
-```bash
-uv run uvicorn main:app --reload --port 8000
-uv run ruff format .
-uv run ruff check .
-uv run pytest
-```
-
-### Go API (`api-go/`)
-
-```bash
-cd api-go
+cd database-system/api-go
+cp .env.example .env
 go test ./...
 go run .
 ```
 
-### Email Templates
+The Go API is intended for production-style Bigtable runs. Set `BIGTABLE_PROJECT_ID`, `BIGTABLE_INSTANCE_ID`, JWT secrets, service auth key, and optional Redis/email settings in `api-go/.env`.
 
-Transactional email HTML lives in two places:
+## Environment variables
+
+Common local settings in `api/.env`:
+
+```bash
+USE_LOCAL_DB=true
+USE_REDIS=false
+ACCESS_SECRET_KEY=replace-with-secure-random-value
+REFRESH_SECRET_KEY=replace-with-secure-random-value
+SERVICE_AUTH_KEY=internal-service-auth-key
+RESET_PASSWORD_URL=http://localhost:5173/#/reset-password
+RESEND_API_KEY=re_...
+FROM_EMAIL=noreply@send.oriontrading.pro
+# RECAPTCHA_SECRET_KEY=...
+```
+
+For real Bigtable:
+
+```bash
+USE_LOCAL_DB=false
+BIGTABLE_PROJECT_ID=your-project-id
+BIGTABLE_INSTANCE_ID=your-instance-id
+```
+
+`pytest` always uses the in-memory backend regardless of `.env`.
+
+## API surface
+
+| Area | Representative endpoints |
+| --- | --- |
+| Auth | `POST /auth/register`, `POST /auth/login`, `POST /auth/login/google`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me`, `GET /auth/me/accounts`, `POST /auth/forgot-password`, `POST /auth/reset-password`, `POST /auth/change-password`, `DELETE /auth/me` |
+| Accounts | `GET /accounts/{account_id}/balance`, `PATCH /accounts/{account_id}/balance`, `POST /accounts/{u_id}`, `DELETE /accounts/{account_id}` |
+| Holdings | `GET /holdings/{acc_id}`, `GET /holdings/{acc_id}/{ticker}`, `PUT /holdings/{acc_id}`, `GET /holdings/_active_tickers` |
+| Orders | `POST /orders`, `GET /orders/active`, `GET /orders/{ticker}/{timestamp}`, `PATCH /orders/{ticker}/{timestamp}/status`, `DELETE /orders/{ticker}/{timestamp}` |
+| Tickers/watchlists | `GET /tickers`, `POST /tickers/bulk`, `GET /watchlists/{u_id}`, `POST /watchlists/{u_id}`, `DELETE /watchlists/{u_id}/{ticker}` |
+| Market snapshots | `GET /snapshots`, `PUT /snapshots`, `PUT /snapshots/bulk`, `POST /market-data/ticks`, `GET /market-data/history` |
+| Transactions/ledger | `POST /transactions`, `GET /transactions`, `GET /api/ledger/summary`, `GET /api/ledger/activity`, `GET /api/ledger/activity/{id}`, `GET /api/ledger/history` |
+
+Routes that are called by internal services can use `X-Service-Key: <SERVICE_AUTH_KEY>` where supported. User-facing routes generally require a bearer access token.
+
+## Tests and checks
+
+```bash
+# Python API
+cd database-system/api
+uv run ruff format .
+uv run ruff check .
+uv run pytest
+
+# Go API
+cd ../api-go
+go test ./...
+```
+
+The repository also includes JMeter and verification scripts under `jmeter/` and `scripts/` for ledger/API consistency checks.
+
+## Docker
+
+From `api/`, Compose builds and runs the Python service. The current `docker-compose.yml` is configured for a real Bigtable-style container run, so ensure credentials and `.env` are set before using it.
+
+```bash
+cd database-system/api
+docker compose up -d --build
+```
+
+## Email templates
+
+Transactional email HTML lives in both backend implementations:
 
 | Path | Used by |
-|---|---|
-| `api/emails/` | Python — loaded at runtime via `pathlib` |
-| `api-go/handlers/emails/` | Go — embedded into the binary at compile time via `//go:embed` |
+| --- | --- |
+| `api/emails/` | Python API — loaded at runtime with `pathlib` |
+| `api-go/handlers/emails/` | Go API — embedded into the binary at compile time with `//go:embed` |
 
-Both directories hold identical files. Templates are authored in the frontend repo at `comp413frontend/packages/transactional/emails/` using react-email, then exported to HTML and committed here.
+Source templates are authored in the frontend repository at `frontend/packages/transactional/emails/` using React Email. To update a template:
 
-To update a template:
-1. Edit the `.tsx` file in `comp413frontend/packages/transactional/emails/`
-2. Run `npm run export` from `packages/transactional/`
-3. Copy the output from `out/` into **both** directories above
-4. Commit the updated `.html` files in this repo
+1. Edit the `.tsx` template in `frontend/packages/transactional/emails/`.
+2. Run `npm run export -w transactional` from the frontend repo root.
+3. Copy the generated HTML from `frontend/packages/transactional/out/` into both directories listed above.
+4. Commit the updated `.html` files in this repo.
 
-Dynamic values (e.g. reset token, expiry time) are injected as `{{placeholder}}` strings — the backends substitute them before calling Resend.
+Dynamic values such as reset tokens and expiry times are injected as `{{placeholder}}` strings by the backend before sending via Resend.
+
+## Deployment notes
+
+The Go service is the deployment-oriented path. The workflow under `.github/workflows/deploy-api-go.yml` builds and deploys the Go API to Cloud Run, using Bigtable for persistence and runtime secrets from GCP-managed configuration.
+
+For public/demo deployments, review CORS, service-auth key handling, Redis token storage, Secret Manager setup, and domain-specific email settings before exposing the API outside the class environment.
